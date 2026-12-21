@@ -364,6 +364,7 @@
         var lastRouteFetchTime = 0;
         var lastSpeakTime = 0;
         var isFetchingRoute = false;
+        var routeConfirmedLabel = '';
         var offRouteCount = 0;
         var avoidMotorway = true;
 
@@ -681,19 +682,28 @@
           avoidMotorway = (effectiveMode === 'local');
           updateRoadModeButton();
 
-          // 道塗り（ルートポリライン）は描画せず、既存線も消去する
           clearCandidateLines();
+          var activeLatLngs = toLatLngs(candidate);
+          if (activeLatLngs.length >= 2) {
+            candidateLines[effectiveMode] = L.polyline(activeLatLngs, {
+              color: effectiveMode === 'local' ? '#00e676' : '#40c4ff',
+              weight: 6,
+              opacity: 0.92
+            }).addTo(map);
+          }
 
-          routeLatLngs = toLatLngs(candidate);
+          routeLatLngs = activeLatLngs;
           routeSteps = (candidate.legs && candidate.legs[0] && candidate.legs[0].steps) ? candidate.legs[0].steps : [];
           spokenStepMap = {};
           offRouteCount = 0;
           autoZoomActive = false;
           savedZoomBeforeTurn = null;
           turnArrowEl.textContent = '⬆';
+          routeConfirmedLabel = (effectiveMode === 'local' ? '下道' : '通常') + 'ルート確定';
+          setStatus(routeConfirmedLabel);
           guideTextEl.textContent =
             (effectiveMode === 'local' ? '下道' : '通常') +
-            '案内（道塗りなし・総距離 ' + formatKm(candidate.distance || 0) + '）';
+            'ルート（総距離 ' + formatKm(candidate.distance || 0) + '）';
 
           renderCandidateButtons();
           checkGuidance();
@@ -711,7 +721,8 @@
               selectedRouteMode = 'highway';
               avoidMotorway = false;
               updateRoadModeButton();
-              setStatus('下道候補なしのため通常案内');
+              routeConfirmedLabel = '下道候補なしのため通常案内';
+              setStatus(routeConfirmedLabel);
             }
           } else if (!routeCandidates.highway && routeCandidates.local) {
             routeFallbackFlags.highway = true;
@@ -724,6 +735,7 @@
 
           if (!routeCandidates.local && !routeCandidates.highway) {
             var reason = lastRouteErrors[selectedRouteMode] || lastRouteErrors.highway || lastRouteErrors.local || '取得不可';
+            routeConfirmedLabel = '';
             guideTextEl.textContent = 'ルート取得不可（' + reason + '）';
             setStatus('ルートエラー: ' + reason);
             renderCandidateButtons();
@@ -810,13 +822,13 @@
           }
         }
 
-        function focusCurrentPositionOnNotFound() {
+        function focusCurrentPositionOnce() {
           navActive = false;
           pendingRouteAfterGps = false;
           clearCandidateLines();
           routeLatLngs = [];
           routeSteps = [];
-          followMode = true;
+          routeConfirmedLabel = '';
           if (currentPos) {
             map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
           } else {
@@ -833,6 +845,7 @@
           routeLatLngs = [];
           routeSteps = [];
           spokenStepMap = {};
+          routeConfirmedLabel = '';
           if (!destMarker) {
             destMarker = L.circleMarker(destPos, { radius: 9, color: '#fff', weight: 3, fillColor: '#e53935', fillOpacity: 1 }).addTo(map);
           } else {
@@ -859,9 +872,14 @@
           xhrJsonGet(url, 10000, function (list) {
             if (!list || !list.length) {
               if (fallbackQuery) { executeAddressSearch(fallbackQuery, ''); return; }
+              var shortened = q.replace(/-[0-9]+$/, '');
+              if (shortened && shortened !== q && shortened.indexOf('-') !== -1) {
+                executeAddressSearch(shortened, '');
+                return;
+              }
               guideTextEl.textContent = '検索みつかりません';
               setStatus('検索みつかりません');
-              focusCurrentPositionOnNotFound();
+              focusCurrentPositionOnce();
               return;
             }
             var first = list[0];
@@ -870,15 +888,14 @@
             if (!coords || coords.length < 2) {
               guideTextEl.textContent = '検索みつかりません';
               setStatus('検索みつかりません');
-              focusCurrentPositionOnNotFound();
+              focusCurrentPositionOnce();
               return;
             }
             followMode = false;
             setDestination(coords[1], coords[0], title, true);
           }, function (reason) {
-            guideTextEl.textContent = '検索みつかりません';
-            setStatus('検索エラー: ' + reason);
-            focusCurrentPositionOnNotFound();
+            guideTextEl.textContent = '検索通信エラー（' + (reason || '失敗') + '）';
+            setStatus('検索エラー: ' + (reason || '失敗'));
           });
         }
 
@@ -952,7 +969,10 @@
           }
           speedEl.textContent = (currentSpeedKmh !== null) ? Math.round(currentSpeedKmh) + ' km/h' : '-- km/h';
           var hText = (typeof c.heading === 'number' && !isNaN(c.heading)) ? ' / ' + bearingToText(c.heading) : '';
-          setStatus('精度 ±' + acc + 'm' + hText);
+          var gpsText = '精度 ±' + acc + 'm' + hText;
+          if (!isFetchingRoute) {
+            setStatus(routeConfirmedLabel ? (routeConfirmedLabel + ' / ' + gpsText) : gpsText);
+          }
           updateDirectInfo();
 
           if (destPos && (pendingRouteAfterGps || (!hadPos && navActive && !routeLatLngs.length))) {
@@ -1018,6 +1038,7 @@
           pendingRouteAfterGps = false;
           autoZoomActive = false;
           savedZoomBeforeTurn = null;
+          routeConfirmedLabel = '';
           destPos = null;
           destLabel = '';
           routeCandidates = { local: null, highway: null };
@@ -1034,6 +1055,7 @@
           turnArrowEl.textContent = '・';
           guideTextEl.textContent = '現在地ボタンでGPS取得、検索でナビ開始';
           destInfoEl.textContent = '目的地: 未設定';
+          setStatus('待機中');
         }
 
         chooseLocalBtn.addEventListener('click', function () {
