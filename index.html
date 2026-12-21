@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="theme-color" content="#1b2631">
-  <title>軽量車載ナビ（候補選択・レガシー互換版）</title>
+  <title>軽量車載ナビ（候補選択・経由対応・レガシー互換版）</title>
   <link id="leafletCss" rel="stylesheet" href="https://unpkg.com/leaflet@1.7.1/dist/leaflet.css">
   <style>
     html, body {
@@ -284,8 +284,8 @@
       flex: 1 1 0;
       min-width: 0;
       height: 48px;
-      margin-left: 6px;
-      padding: 0 6px;
+      margin-left: 5px;
+      padding: 0 4px;
       border: none;
       border-radius: 6px;
       font-size: 12px;
@@ -299,6 +299,8 @@
     button.loc { background: #00838f; }
     button.loc.active { background: #006064; box-shadow: inset 0 0 0 2px #84ffff; }
     button.search-toggle { background: #0277bd; }
+    button.via-btn { background: #ef6c00; }
+    button.via-btn.ready { background: #ff8f00; box-shadow: inset 0 0 0 2px #ffe082; }
     button.clear-btn { background: #b71c1c; }
     button.road-local { background: #558b2f; box-shadow: inset 0 0 0 2px #b9f6ca; }
     button.road-highway { background: #5e35b1; box-shadow: inset 0 0 0 2px #80d8ff; }
@@ -340,6 +342,7 @@
     <div class="btn-group">
       <button id="locBtn" class="loc" type="button" aria-pressed="false">現在地</button>
       <button id="searchBtn" class="search-toggle" type="button" aria-expanded="false">検索</button>
+      <button id="viaBtn" class="via-btn" type="button">経由</button>
       <button id="clearBtn" class="clear-btn" type="button">解除</button>
       <button id="roadModeBtn" class="road-local" type="button" role="switch" aria-checked="true">下道</button>
     </div>
@@ -444,9 +447,12 @@
 
         var marker = null;
         var destMarker = null;
+        var viaMarkers = [];
         var candidateLines = { local: null, highway: null };
 
         var currentPos = null;
+        var viaPoints = [];
+        var pendingTapPos = null;
         var destPos = null;
         var destLabel = '';
         var routeCandidates = { local: null, highway: null };
@@ -490,6 +496,7 @@
         var searchInput = document.getElementById('searchInput');
         var searchBtn = document.getElementById('searchBtn');
         var searchCloseBtn = document.getElementById('searchCloseBtn');
+        var viaBtn = document.getElementById('viaBtn');
         var clearBtn = document.getElementById('clearBtn');
         var searchCandidatesEl = document.getElementById('searchCandidates');
         var turnArrowEl = document.getElementById('turnArrow');
@@ -504,9 +511,15 @@
         function setStatus(text) { statusEl.textContent = text; }
         function refreshHudStatus() {
           var parts = [];
+          if (viaPoints.length) parts.push('経由' + viaPoints.length + '件');
           if (routeConfirmedLabel) parts.push(routeConfirmedLabel);
           if (gpsAccuracyText) parts.push(gpsAccuracyText);
           setStatus(parts.length ? parts.join(' / ') : '待機中');
+        }
+        function updateViaButtonState() {
+          if (!viaBtn) return;
+          viaBtn.className = pendingTapPos ? 'via-btn ready' : 'via-btn';
+          viaBtn.textContent = viaPoints.length ? ('経由(' + viaPoints.length + ')') : '経由';
         }
         function trimText(str) { return (str || '').replace(/^\s+|\s+$/g, ''); }
         function hasPrefecture(text) { return /^(北海道|東京都|大阪府|京都府|.{2,3}県)/.test(text); }
@@ -518,6 +531,29 @@
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;');
+        }
+
+        function clearViaMarkers() {
+          for (var i = 0; i < viaMarkers.length; i++) {
+            if (viaMarkers[i]) map.removeLayer(viaMarkers[i]);
+          }
+          viaMarkers = [];
+        }
+
+        function rebuildViaMarkers() {
+          clearViaMarkers();
+          for (var i = 0; i < viaPoints.length; i++) {
+            var vp = viaPoints[i];
+            var m = L.circleMarker([vp[0], vp[1]], {
+              radius: 8,
+              color: '#fff',
+              weight: 2.5,
+              fillColor: '#ff9800',
+              fillOpacity: 1
+            }).addTo(map);
+            m.bindTooltip('経由' + (i + 1), { permanent: false, direction: 'top' });
+            viaMarkers.push(m);
+          }
         }
 
         function openSearchPopup() {
@@ -876,6 +912,16 @@
           return arr;
         }
 
+        function collectRouteSteps(route) {
+          var merged = [];
+          var legs = (route && route.legs) || [];
+          for (var i = 0; i < legs.length; i++) {
+            var steps = legs[i].steps || [];
+            for (var j = 0; j < steps.length; j++) merged.push(steps[j]);
+          }
+          return merged;
+        }
+
         function countTollOrMotorwayHits(route) {
           var hits = 0;
           var legs = (route && route.legs) || [];
@@ -936,7 +982,7 @@
           routeLatLngs = fullLatLngs;
           renderActiveRoutePolyline();
 
-          routeSteps = (candidate.legs && candidate.legs[0] && candidate.legs[0].steps) ? candidate.legs[0].steps : [];
+          routeSteps = collectRouteSteps(candidate);
           remainingRouteMeters = (typeof candidate.distance === 'number') ? candidate.distance : null;
           spokenStepMap = {};
           offRouteCount = 0;
@@ -984,6 +1030,17 @@
           applySelectedRoute(selectedRouteMode, !isReroute);
         }
 
+        function buildRouteCoordsParam() {
+          var pts = [currentPos];
+          for (var i = 0; i < viaPoints.length; i++) pts.push(viaPoints[i]);
+          pts.push(destPos);
+          var segs = [];
+          for (var j = 0; j < pts.length; j++) {
+            segs.push(pts[j][1] + ',' + pts[j][0]);
+          }
+          return segs.join(';');
+        }
+
         function fetchRouteChoices(force, isReroute) {
           if (!currentPos || !destPos) return;
           if (isFetchingRoute && !force) return;
@@ -998,9 +1055,11 @@
           lastRouteErrors = { local: '', highway: '' };
           setStatus('ルート検索中...');
 
+          var coordsParam = buildRouteCoordsParam();
+          var altParam = viaPoints.length > 0 ? 'false' : 'true';
           var url = 'https://router.project-osrm.org/route/v1/driving/' +
-            currentPos[1] + ',' + currentPos[0] + ';' + destPos[1] + ',' + destPos[0] +
-            '?overview=full&geometries=geojson&steps=true&alternatives=true';
+            coordsParam +
+            '?overview=full&geometries=geojson&steps=true&alternatives=' + altParam;
 
           xhrJsonGet(url, 12000, function (d) {
             var routes = (d && d.routes) ? d.routes : [];
@@ -1027,7 +1086,8 @@
 
         function updateDirectInfo() {
           if (!destPos) { destInfoEl.textContent = '目的地: 未設定'; updateDistanceSummary(); return; }
-          var prefix = destLabel ? destLabel + ' / ' : '';
+          var viaText = viaPoints.length ? (' [経由' + viaPoints.length + ']') : '';
+          var prefix = (destLabel ? destLabel : '') + viaText + ' / ';
           if (!currentPos) { destInfoEl.textContent = prefix + '現在地取得後に距離計算'; updateDistanceSummary(); return; }
           var d = calcDistance(currentPos[0], currentPos[1], destPos[0], destPos[1]);
           var dir = calcBearingText(currentPos[0], currentPos[1], destPos[0], destPos[1]);
@@ -1084,8 +1144,32 @@
           }
         }
 
+        function addViaPointFromPendingTap() {
+          if (!pendingTapPos) {
+            guideTextEl.textContent = '先に地図上をタップしてから「経由」を押してください';
+            setStatus('経由位置未選択');
+            return;
+          }
+          viaPoints.push([pendingTapPos[0], pendingTapPos[1]]);
+          pendingTapPos = null;
+          rebuildViaMarkers();
+          updateViaButtonState();
+          updateDirectInfo();
+          refreshHudStatus();
+
+          if (currentPos && destPos) {
+            fetchRouteChoices(true, true);
+            guideTextEl.textContent = '経由地を追加しました（経由' + viaPoints.length + '件）';
+            speak('経由地を追加しました');
+          } else {
+            guideTextEl.textContent = '経由地を追加（現在地と目的地を設定するとルート反映）';
+          }
+        }
+
         function setDestination(lat, lng, label, autoStartNav) {
           destPos = [lat, lng];
+          pendingTapPos = null;
+          updateViaButtonState();
           destLabel = trimText(label) || (lat.toFixed(5) + ', ' + lng.toFixed(5));
           offRouteCount = 0;
           autoZoomActive = false;
@@ -1338,6 +1422,10 @@
           autoZoomActive = false;
           savedZoomBeforeTurn = null;
           routeConfirmedLabel = '';
+          pendingTapPos = null;
+          viaPoints = [];
+          clearViaMarkers();
+          updateViaButtonState();
           destPos = null;
           destLabel = '';
           routeCandidates = { local: null, highway: null };
@@ -1393,6 +1481,12 @@
           if (!hasPrefecture(q)) executeAddressSearch(q, DEFAULT_PREFECTURE + q);
           else executeAddressSearch(q, '');
         });
+        viaBtn.addEventListener('click', function () {
+          closeSearchPopup();
+          hideSearchCandidates();
+          unlockAudio();
+          addViaPointFromPendingTap();
+        });
         clearBtn.addEventListener('click', clearDestination);
         map.on('zoomend', function () {
           if (activeRouteCoordsFull && activeRouteCoordsFull.length >= 2) {
@@ -1403,7 +1497,10 @@
           closeSearchPopup();
           hideSearchCandidates();
           unlockAudio();
+          pendingTapPos = [e.latlng.lat, e.latlng.lng];
+          updateViaButtonState();
           setDestination(e.latlng.lat, e.latlng.lng, '地図 ' + e.latlng.lat.toFixed(4) + ',' + e.latlng.lng.toFixed(4), false);
+          guideTextEl.textContent = '目的地を設定。「経由」で直前タップ位置を経由地化';
         });
         map.on('dragstart', function () {
           closeSearchPopup();
