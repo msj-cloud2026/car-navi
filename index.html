@@ -344,7 +344,7 @@
       <button id="searchBtn" class="search-toggle" type="button" aria-expanded="false">検索</button>
       <button id="viaBtn" class="via-btn" type="button">経由</button>
       <button id="clearBtn" class="clear-btn" type="button">解除</button>
-      <button id="roadModeBtn" class="road-local" type="button" role="switch" aria-checked="true">下道</button>
+      <button id="roadModeBtn" class="road-local" type="button" role="switch" aria-checked="true" aria-label="高速回避または通常ルート切替">高速回避</button>
     </div>
   </div>
 
@@ -870,7 +870,7 @@
         }
 
         function updateRoadModeButton() {
-          roadModeBtn.textContent = avoidMotorway ? '下道' : '通常';
+          roadModeBtn.textContent = avoidMotorway ? '高速回避' : '通常';
           roadModeBtn.className = avoidMotorway ? 'road-local' : 'road-highway';
           roadModeBtn.setAttribute('aria-checked', avoidMotorway ? 'true' : 'false');
         }
@@ -991,21 +991,21 @@
           turnArrowEl.textContent = '⬆';
 
           if (mode === 'local' && routeFallbackFlags.local) {
-            routeConfirmedLabel = '下道候補なし(通常案内)';
+            routeConfirmedLabel = '高速回避候補なし(通常案内)';
           } else if (mode === 'local' && candidate && countTollOrMotorwayHits(candidate) > 0) {
             routeConfirmedLabel = '有料回避最小(代替)';
           } else {
-            routeConfirmedLabel = (effectiveMode === 'local' ? '下道' : '通常') + 'ルート確定';
+            routeConfirmedLabel = (effectiveMode === 'local' ? '高速回避' : '通常') + 'ルート確定';
           }
           refreshHudStatus();
           guideTextEl.textContent =
-            (effectiveMode === 'local' ? '下道' : '通常') +
+            (effectiveMode === 'local' ? '高速回避' : '通常') +
             'ルート（総距離 ' + formatKm(candidate.distance || 0) + '）';
 
           updateDistanceSummary();
           checkGuidance();
           if (announce) {
-            speak(effectiveMode === 'local' ? '下道ルートを選択しました' : '通常ルートを選択しました');
+            speak(effectiveMode === 'local' ? '高速回避ルートを選択しました' : '通常ルートを選択しました');
           }
         }
 
@@ -1074,7 +1074,7 @@
             if (localCandidate) {
               routeCandidates.local = localCandidate;
             } else {
-              lastRouteErrors.local = '下道候補なし';
+              lastRouteErrors.local = '高速回避候補なし';
             }
             finalizeRouteChoices(isReroute);
           }, function (reason) {
@@ -1103,7 +1103,7 @@
           updateRoadModeButton();
 
           if (!destPos) {
-            routeConfirmedLabel = avoidMotorway ? '下道モード' : '通常モード';
+            routeConfirmedLabel = avoidMotorway ? '高速回避モード' : '通常モード';
             refreshHudStatus();
             return;
           }
@@ -1119,7 +1119,7 @@
               applySelectedRoute(selectedRouteMode, announce);
             } else {
               fetchRouteChoices(true, false);
-              if (announce) speak((avoidMotorway ? '下道' : '通常') + 'ルートで案内を開始します');
+              if (announce) speak((avoidMotorway ? '高速回避' : '通常') + 'ルートで案内を開始します');
             }
           } else {
             pendingRouteAfterGps = true;
@@ -1198,9 +1198,9 @@
             var viewZoom = getDestinationZoom(lat, lng);
             map.setView(destPos, viewZoom, { animate: false });
             if (currentPos && calcDistance(currentPos[0], currentPos[1], lat, lng) >= LONG_DISTANCE_THRESHOLD_METERS) {
-              guideTextEl.textContent = '100km超のため約10km縮尺で表示。「下道/通常」で開始';
+              guideTextEl.textContent = '100km超のため約10km縮尺で表示。「高速回避/通常」で開始';
             } else {
-              guideTextEl.textContent = '目的地を確認。「下道/通常」でナビ開始';
+              guideTextEl.textContent = '目的地を確認。「高速回避/通常」でナビ開始';
             }
             setStatus('目的地を設定しました');
           }
@@ -1356,7 +1356,7 @@
 
           if (destPos && (pendingRouteAfterGps || (!hadPos && navActive && !routeLatLngs.length))) {
             fetchRouteChoices(true, false);
-            if (navActive) speak((avoidMotorway ? '下道' : '通常') + 'ルートで案内を開始します');
+            if (navActive) speak((avoidMotorway ? '高速回避' : '通常') + 'ルートで案内を開始します');
           } else if (navActive && destPos && !routeLatLngs.length) {
             fetchRouteChoices(true, false);
           } else {
@@ -1499,6 +1499,11 @@
           unlockAudio();
           pendingTapPos = [e.latlng.lat, e.latlng.lng];
           updateViaButtonState();
+          if (navActive && destPos) {
+            guideTextEl.textContent = 'タップ位置を控えました。「経由」で経由地追加';
+            setStatus('経由候補あり');
+            return;
+          }
           setDestination(e.latlng.lat, e.latlng.lng, '地図 ' + e.latlng.lat.toFixed(4) + ',' + e.latlng.lng.toFixed(4), false);
           guideTextEl.textContent = '目的地を設定。「経由」で直前タップ位置を経由地化';
         });
