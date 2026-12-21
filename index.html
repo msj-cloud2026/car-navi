@@ -545,8 +545,8 @@
           var remText = '-- km';
           if (navActive && typeof remainingRouteMeters === 'number' && !isNaN(remainingRouteMeters)) {
             remText = (remainingRouteMeters / 1000).toFixed(1) + ' km';
-          } else if (navActive && routeCandidates[selectedRouteMode]) {
-            remText = ((routeCandidates[selectedRouteMode].distance || 0) / 1000).toFixed(1) + ' km';
+          } else if (navActive && routeCandidates[activeRouteMode]) {
+            remText = ((routeCandidates[activeRouteMode].distance || 0) / 1000).toFixed(1) + ' km';
           } else {
             remText = straightText;
           }
@@ -876,31 +876,52 @@
           return arr;
         }
 
-        function isLikelyMotorwayRoute(route) {
+        function countTollOrMotorwayHits(route) {
+          var hits = 0;
           var legs = (route && route.legs) || [];
+          var keywords = [
+            'expressway', 'motorway', 'toll',
+            '高速', '自動車道', '有料', 'バイパス', '料金',
+            '阪神高速', '名神', '新名神', '中国道', '山陽道', '第二神明', '明石海峡', '鳴門'
+          ];
           for (var i = 0; i < legs.length; i++) {
             var steps = legs[i].steps || [];
             for (var j = 0; j < steps.length; j++) {
               var st = steps[j];
               var m = st.maneuver || {};
               var name = (st.name || '').toLowerCase();
-              if (m.modifier && m.modifier.indexOf('motorway') !== -1) return true;
-              if (name.indexOf('expressway') !== -1 || name.indexOf('motorway') !== -1 || name.indexOf('高速') !== -1 || name.indexOf('自動車道') !== -1) {
-                return true;
+              if (m.modifier && m.modifier.indexOf('motorway') !== -1) hits += 3;
+              for (var k = 0; k < keywords.length; k++) {
+                if (name.indexOf(keywords[k].toLowerCase()) !== -1) {
+                  hits += 1;
+                  break;
+                }
               }
             }
           }
-          return false;
+          return hits;
+        }
+
+        function pickBestLocalRoute(routes) {
+          if (!routes || !routes.length) return null;
+          var bestRoute = null;
+          var bestHits = 999999;
+          for (var i = 0; i < routes.length; i++) {
+            var hits = countTollOrMotorwayHits(routes[i]);
+            if (hits === 0) return routes[i];
+            if (hits < bestHits) {
+              bestHits = hits;
+              bestRoute = routes[i];
+            }
+          }
+          return bestRoute;
         }
 
         function applySelectedRoute(mode, announce) {
           var candidate = routeCandidates[mode] || routeCandidates.highway || routeCandidates.local;
           if (!candidate) return;
           var effectiveMode = routeCandidates[mode] ? mode : (routeCandidates.highway ? 'highway' : 'local');
-          selectedRouteMode = effectiveMode;
           activeRouteMode = effectiveMode;
-          avoidMotorway = (effectiveMode === 'local');
-          updateRoadModeButton();
 
           var fullLatLngs = toLatLngs(candidate);
           activeRouteCoordsFull = fullLatLngs;
@@ -914,7 +935,14 @@
           autoZoomActive = false;
           savedZoomBeforeTurn = null;
           turnArrowEl.textContent = '⬆';
-          routeConfirmedLabel = (effectiveMode === 'local' ? '下道' : '通常') + 'ルート確定';
+
+          if (mode === 'local' && routeFallbackFlags.local) {
+            routeConfirmedLabel = '下道候補なし(通常案内)';
+          } else if (mode === 'local' && candidate && countTollOrMotorwayHits(candidate) > 0) {
+            routeConfirmedLabel = '有料回避最小(代替)';
+          } else {
+            routeConfirmedLabel = (effectiveMode === 'local' ? '下道' : '通常') + 'ルート確定';
+          }
           refreshHudStatus();
           guideTextEl.textContent =
             (effectiveMode === 'local' ? '下道' : '通常') +
@@ -932,20 +960,8 @@
 
           if (!routeCandidates.local && routeCandidates.highway) {
             routeFallbackFlags.local = true;
-            if (selectedRouteMode === 'local') {
-              selectedRouteMode = 'highway';
-              avoidMotorway = false;
-              updateRoadModeButton();
-              routeConfirmedLabel = '下道候補なしのため通常案内';
-              refreshHudStatus();
-            }
           } else if (!routeCandidates.highway && routeCandidates.local) {
             routeFallbackFlags.highway = true;
-            if (selectedRouteMode === 'highway') {
-              selectedRouteMode = 'local';
-              avoidMotorway = true;
-              updateRoadModeButton();
-            }
           }
 
           if (!routeCandidates.local && !routeCandidates.highway) {
@@ -987,16 +1003,7 @@
               return;
             }
             routeCandidates.highway = routes[0];
-            var localCandidate = null;
-            for (var i = 1; i < routes.length; i++) {
-              if (!isLikelyMotorwayRoute(routes[i])) {
-                localCandidate = routes[i];
-                break;
-              }
-            }
-            if (!localCandidate && !isLikelyMotorwayRoute(routes[0])) {
-              localCandidate = routes[0];
-            }
+            var localCandidate = pickBestLocalRoute(routes);
             if (localCandidate) {
               routeCandidates.local = localCandidate;
             } else {
