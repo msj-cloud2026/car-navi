@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="theme-color" content="#1b2631">
   <title>軽量車載ナビ（候補選択・経由対応・レガシー互換版）</title>
-  <link id="leafletCss" rel="stylesheet" href="https://unpkg.com/leaflet@1.7.1/dist/leaflet.css">
+  <link id="leafletCss" rel="stylesheet" href="">
   <style>
     html, body {
       margin: 0;
@@ -350,20 +350,34 @@
 
   <script>
     (function () {
-      var LEAFLET_CANDIDATES = [
-        {
-          js: 'https://unpkg.com/leaflet@1.7.1/dist/leaflet.js',
-          css: 'https://unpkg.com/leaflet@1.7.1/dist/leaflet.css'
-        },
-        {
-          js: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/leaflet.js',
-          css: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/leaflet.css'
-        },
-        {
-          js: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
-          css: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'
-        }
-      ];
+      // =========================================================
+      // 外部サービス参照先（URL・CDN・APIが変わったらここだけ変更）
+      // =========================================================
+      var SERVICE_CONFIG = {
+        leafletCandidates: [
+          {
+            js: 'https://unpkg.com/leaflet@1.7.1/dist/leaflet.js',
+            css: 'https://unpkg.com/leaflet@1.7.1/dist/leaflet.css'
+          },
+          {
+            js: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/leaflet.js',
+            css: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/leaflet.css'
+          },
+          {
+            js: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
+            css: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'
+          }
+        ],
+        tileUrls: [
+          'https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png',
+          'https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png'
+        ],
+        tileAttribution: '地理院タイル',
+        addressSearchUrl: 'https://msearch.gsi.go.jp/address-search/AddressSearch?q={q}',
+        routeUrlTemplate: 'https://router.project-osrm.org/route/v1/driving/{coords}?overview=full&geometries=geojson&steps=true&alternatives={alternatives}'
+      };
+
+      var LEAFLET_CANDIDATES = SERVICE_CONFIG.leafletCandidates;
 
       function loadLeafletWithFallback(onReady) {
         var idx = 0;
@@ -414,10 +428,7 @@
           markerZoomAnimation: false
         }).setView([34.666, 135.151], 14);
 
-        var tileUrls = [
-          'https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png',
-          'https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png'
-        ];
+        var tileUrls = SERVICE_CONFIG.tileUrls;
         var tileIdx = 0;
         var tileErrorCount = 0;
         var tileLayer = null;
@@ -426,7 +437,7 @@
           if (tileLayer) map.removeLayer(tileLayer);
           tileErrorCount = 0;
           tileLayer = L.tileLayer(tileUrls[tileIdx], {
-            attribution: '地理院タイル',
+            attribution: SERVICE_CONFIG.tileAttribution,
             maxZoom: 18,
             updateWhenIdle: true,
             keepBuffer: 1
@@ -1058,9 +1069,9 @@
 
           var coordsParam = buildRouteCoordsParam();
           var altParam = viaPoints.length > 0 ? 'false' : 'true';
-          var url = 'https://router.project-osrm.org/route/v1/driving/' +
-            coordsParam +
-            '?overview=full&geometries=geojson&steps=true&alternatives=' + altParam;
+          var url = SERVICE_CONFIG.routeUrlTemplate
+            .replace('{coords}', coordsParam)
+            .replace('{alternatives}', altParam);
 
           xhrJsonGet(url, 12000, function (d) {
             var routes = (d && d.routes) ? d.routes : [];
@@ -1225,7 +1236,7 @@
           var q = normalizeAddress(rawQuery);
           if (!q) return;
           guideTextEl.textContent = '検索中: ' + q;
-          var url = 'https://msearch.gsi.go.jp/address-search/AddressSearch?q=' + encodeURIComponent(q);
+          var url = SERVICE_CONFIG.addressSearchUrl.replace('{q}', encodeURIComponent(q));
           xhrJsonGet(url, 10000, function (list) {
             if (!list || !list.length) {
               if (fallbackQuery) { executeAddressSearch(fallbackQuery, ''); return; }
