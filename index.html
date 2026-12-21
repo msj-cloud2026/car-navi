@@ -1077,3 +1077,37 @@
           } else {
             fetchRouteChoices(true, true);
           }
+        });
+        locBtn.addEventListener('click', function () {
+          followMode = true;
+          autoZoomActive = false;
+          savedZoomBeforeTurn = null;
+          ensureTracking(watchId === null);
+          if (currentPos) {
+            map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
+          }
+        });
+        searchRow.addEventListener('submit', function (e) {
+          if (e && e.preventDefault) e.preventDefault();
+          unlockAudio();
+          selectedRouteMode = avoidMotorway ? 'local' : 'highway';
+          var q = trimText(searchInput.value);
+          if (!q) return;
+          if (!hasPrefecture(q)) executeAddressSearch(DEFAULT_PREFECTURE + q, q);
+          else executeAddressSearch(q, '');
+        });
+        clearBtn.addEventListener('click', clearDestination);
+        map.on('click', function (e) {
+          unlockAudio();
+          setDestination(e.latlng.lat, e.latlng.lng, '地図 ' + e.latlng.lat.toFixed(4) + ',' + e.latlng.lng.toFixed(4), true);
+        });
+        map.on('dragstart', function () {
+          followMode = false;
+          autoZoomActive = false;
+          savedZoomBeforeTurn = null;
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
