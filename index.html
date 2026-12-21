@@ -453,6 +453,8 @@
         var routeFallbackFlags = { local: false, highway: false };
         var lastRouteErrors = { local: '', highway: '' };
         var selectedRouteMode = 'local';
+        var activeRouteMode = 'local';
+        var activeRouteCoordsFull = [];
         var routeLatLngs = [];
         var routeSteps = [];
         var remainingRouteMeters = null;
@@ -709,6 +711,37 @@
           return 16;
         }
 
+        function getZoomDecimationStep(zoom) {
+          if (zoom >= 16) return 1;
+          if (zoom >= 14) return 2;
+          if (zoom >= 12) return 4;
+          return 8;
+        }
+
+        function simplifyRouteForZoom(coords, zoom) {
+          if (!coords || coords.length <= 2) return coords || [];
+          var step = getZoomDecimationStep(zoom);
+          if (step <= 1) return coords;
+          var out = [coords[0]];
+          for (var i = step; i < coords.length - 1; i += step) {
+            out.push(coords[i]);
+          }
+          out.push(coords[coords.length - 1]);
+          return out;
+        }
+
+        function renderActiveRoutePolyline() {
+          clearCandidateLines();
+          if (!activeRouteCoordsFull || activeRouteCoordsFull.length < 2) return;
+          var zoom = map ? map.getZoom() : 16;
+          var displayCoords = simplifyRouteForZoom(activeRouteCoordsFull, zoom);
+          candidateLines[activeRouteMode] = L.polyline(displayCoords, {
+            color: activeRouteMode === 'local' ? '#00e676' : '#40c4ff',
+            weight: zoom >= 15 ? 6 : 4,
+            opacity: 0.92
+          }).addTo(map);
+        }
+
         function updateSpeedTier(speedKmh) {
           if (typeof speedKmh === 'number' && !isNaN(speedKmh)) {
             if (speedKmh >= 70) lastSpeedTier = 'high';
@@ -865,20 +898,15 @@
           if (!candidate) return;
           var effectiveMode = routeCandidates[mode] ? mode : (routeCandidates.highway ? 'highway' : 'local');
           selectedRouteMode = effectiveMode;
+          activeRouteMode = effectiveMode;
           avoidMotorway = (effectiveMode === 'local');
           updateRoadModeButton();
 
-          clearCandidateLines();
-          var activeLatLngs = toLatLngs(candidate);
-          if (activeLatLngs.length >= 2) {
-            candidateLines[effectiveMode] = L.polyline(activeLatLngs, {
-              color: effectiveMode === 'local' ? '#00e676' : '#40c4ff',
-              weight: 6,
-              opacity: 0.92
-            }).addTo(map);
-          }
+          var fullLatLngs = toLatLngs(candidate);
+          activeRouteCoordsFull = fullLatLngs;
+          routeLatLngs = fullLatLngs;
+          renderActiveRoutePolyline();
 
-          routeLatLngs = activeLatLngs;
           routeSteps = (candidate.legs && candidate.legs[0] && candidate.legs[0].steps) ? candidate.legs[0].steps : [];
           remainingRouteMeters = (typeof candidate.distance === 'number') ? candidate.distance : null;
           spokenStepMap = {};
@@ -948,7 +976,7 @@
 
           var url = 'https://router.project-osrm.org/route/v1/driving/' +
             currentPos[1] + ',' + currentPos[0] + ';' + destPos[1] + ',' + destPos[0] +
-            '?overview=simplified&geometries=geojson&steps=true&alternatives=true';
+            '?overview=full&geometries=geojson&steps=true&alternatives=true';
 
           xhrJsonGet(url, 12000, function (d) {
             var routes = (d && d.routes) ? d.routes : [];
@@ -1029,6 +1057,7 @@
           navActive = false;
           pendingRouteAfterGps = false;
           clearCandidateLines();
+          activeRouteCoordsFull = [];
           routeLatLngs = [];
           routeSteps = [];
           remainingRouteMeters = null;
@@ -1049,6 +1078,7 @@
           routeCandidates = { local: null, highway: null };
           routeFallbackFlags = { local: false, highway: false };
           lastRouteErrors = { local: '', highway: '' };
+          activeRouteCoordsFull = [];
           routeLatLngs = [];
           routeSteps = [];
           remainingRouteMeters = null;
@@ -1298,6 +1328,7 @@
           routeCandidates = { local: null, highway: null };
           routeFallbackFlags = { local: false, highway: false };
           lastRouteErrors = { local: '', highway: '' };
+          activeRouteCoordsFull = [];
           routeLatLngs = [];
           routeSteps = [];
           remainingRouteMeters = null;
@@ -1348,6 +1379,11 @@
           else executeAddressSearch(q, '');
         });
         clearBtn.addEventListener('click', clearDestination);
+        map.on('zoomend', function () {
+          if (activeRouteCoordsFull && activeRouteCoordsFull.length >= 2) {
+            renderActiveRoutePolyline();
+          }
+        });
         map.on('click', function (e) {
           closeSearchPopup();
           hideSearchCandidates();
