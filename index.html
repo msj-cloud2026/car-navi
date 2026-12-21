@@ -344,7 +344,7 @@
       <button id="searchBtn" class="search-toggle" type="button" aria-expanded="false">検索</button>
       <button id="viaBtn" class="via-btn" type="button">経由</button>
       <button id="clearBtn" class="clear-btn" type="button">解除</button>
-      <button id="roadModeBtn" class="road-local" type="button" role="switch" aria-checked="true" aria-label="高速回避または通常ルート切替">高速回避</button>
+      <button id="roadModeBtn" class="road-local" type="button" role="switch" aria-checked="true" aria-label="高速回避または通常ルート検索">高速回避</button>
     </div>
   </div>
 
@@ -471,7 +471,8 @@
         var routeConfirmedLabel = '';
         var gpsAccuracyText = 'GPS未取得';
         var offRouteCount = 0;
-        var avoidMotorway = true;
+        // true: ボタン表示は「高速回避」（押すと高速回避ルート検索）, false: 「通常」（押すと通常ルート検索）
+        var nextButtonIsAvoidMotorway = true;
 
         var searchCandidateItems = [];
         var selectedCandidateIndex = -1;
@@ -870,9 +871,9 @@
         }
 
         function updateRoadModeButton() {
-          roadModeBtn.textContent = avoidMotorway ? '高速回避' : '通常';
-          roadModeBtn.className = avoidMotorway ? 'road-local' : 'road-highway';
-          roadModeBtn.setAttribute('aria-checked', avoidMotorway ? 'true' : 'false');
+          roadModeBtn.textContent = nextButtonIsAvoidMotorway ? '高速回避' : '通常';
+          roadModeBtn.className = nextButtonIsAvoidMotorway ? 'road-local' : 'road-highway';
+          roadModeBtn.setAttribute('aria-checked', nextButtonIsAvoidMotorway ? 'true' : 'false');
         }
         updateRoadModeButton();
 
@@ -1005,7 +1006,7 @@
           updateDistanceSummary();
           checkGuidance();
           if (announce) {
-            speak(effectiveMode === 'local' ? '高速回避ルートを選択しました' : '通常ルートを選択しました');
+            speak(effectiveMode === 'local' ? '高速回避ルートを検索します' : '通常ルートを検索します');
           }
         }
 
@@ -1053,7 +1054,7 @@
           routeCandidates = { local: null, highway: null };
           routeFallbackFlags = { local: false, highway: false };
           lastRouteErrors = { local: '', highway: '' };
-          setStatus('ルート検索中...');
+          setStatus(selectedRouteMode === 'local' ? '高速回避ルート検索中...' : '通常ルート検索中...');
 
           var coordsParam = buildRouteCoordsParam();
           var altParam = viaPoints.length > 0 ? 'false' : 'true';
@@ -1099,11 +1100,9 @@
           closeSearchPopup();
           hideSearchCandidates();
           selectedRouteMode = (mode === 'highway') ? 'highway' : 'local';
-          avoidMotorway = (selectedRouteMode === 'local');
-          updateRoadModeButton();
 
           if (!destPos) {
-            routeConfirmedLabel = avoidMotorway ? '高速回避モード' : '通常モード';
+            routeConfirmedLabel = selectedRouteMode === 'local' ? '高速回避モード' : '通常モード';
             refreshHudStatus();
             return;
           }
@@ -1115,12 +1114,8 @@
 
           if (currentPos) {
             map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
-            if (routeCandidates[selectedRouteMode]) {
-              applySelectedRoute(selectedRouteMode, announce);
-            } else {
-              fetchRouteChoices(true, false);
-              if (announce) speak((avoidMotorway ? '高速回避' : '通常') + 'ルートで案内を開始します');
-            }
+            fetchRouteChoices(true, false);
+            if (announce) speak((selectedRouteMode === 'local' ? '高速回避' : '通常') + 'ルートを検索します');
           } else {
             pendingRouteAfterGps = true;
             guideTextEl.textContent = 'GPS取得中... 自車位置に戻り案内を開始します';
@@ -1356,7 +1351,7 @@
 
           if (destPos && (pendingRouteAfterGps || (!hadPos && navActive && !routeLatLngs.length))) {
             fetchRouteChoices(true, false);
-            if (navActive) speak((avoidMotorway ? '高速回避' : '通常') + 'ルートで案内を開始します');
+            if (navActive) speak((selectedRouteMode === 'local' ? '高速回避' : '通常') + 'ルートで案内を開始します');
           } else if (navActive && destPos && !routeLatLngs.length) {
             fetchRouteChoices(true, false);
           } else {
@@ -1449,8 +1444,10 @@
 
         roadModeBtn.addEventListener('click', function () {
           unlockAudio();
-          var nextMode = (selectedRouteMode === 'local') ? 'highway' : 'local';
-          startNavigationWithMode(nextMode, true);
+          var modeToSearch = nextButtonIsAvoidMotorway ? 'local' : 'highway';
+          startNavigationWithMode(modeToSearch, true);
+          nextButtonIsAvoidMotorway = !nextButtonIsAvoidMotorway;
+          updateRoadModeButton();
         });
         locBtn.addEventListener('click', function () {
           closeSearchPopup();
