@@ -880,9 +880,10 @@
           var hits = 0;
           var legs = (route && route.legs) || [];
           var keywords = [
-            'expressway', 'motorway', 'toll',
-            '高速', '自動車道', '有料', 'バイパス', '料金',
-            '阪神高速', '名神', '新名神', '中国道', '山陽道', '第二神明', '明石海峡', '鳴門'
+            'expressway', 'motorway', 'toll', 'tollgate',
+            '高速', '自動車道', '有料', 'バイパス', '料金', '料金所', 'ゲート',
+            '阪神高速', '名神', '新名神', '中国道', '山陽道', '第二神明',
+            '明石海峡', '鳴門', '新神戸トンネル', '六甲有料', '関門'
           ];
           for (var i = 0; i < legs.length; i++) {
             var steps = legs[i].steps || [];
@@ -896,6 +897,13 @@
                   hits += 1;
                   break;
                 }
+              }
+              var dist = st.distance || 0;
+              var dur = st.duration || 0;
+              var avgKmh = dur > 0 ? (dist / dur) * 3.6 : 0;
+              if ((name.indexOf('tunnel') !== -1 || name.indexOf('トンネル') !== -1) &&
+                  dist >= 1000 && (avgKmh <= 50 || avgKmh >= 75)) {
+                hits += 1;
               }
             }
           }
