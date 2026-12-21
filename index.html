@@ -162,7 +162,6 @@
       border: 2px solid #cfd8dc;
       box-sizing: border-box;
       z-index: 900;
-      pointer-events: none;
       text-align: center;
       line-height: 1.05;
       padding-top: 5px;
@@ -385,6 +384,7 @@
         var destPos = null;
         var destLabel = '';
         var routeCandidates = { local: null, highway: null };
+        var routeFallbackFlags = { local: false, highway: false };
         var selectedRouteMode = 'local';
         var routeLatLngs = [];
         var routeSteps = [];
@@ -414,6 +414,7 @@
         var roadModeBtn = document.getElementById('roadModeBtn');
         var locBtn = document.getElementById('locBtn');
         var startBtn = document.getElementById('startBtn');
+        var compassEl = document.getElementById('compass');
         var compassNeedleEl = document.getElementById('compassNeedle');
         var routeChoiceBar = document.getElementById('routeChoiceBar');
         var chooseLocalBtn = document.getElementById('chooseLocalBtn');
@@ -446,6 +447,15 @@
           }, true);
         }
         bindCompass();
+
+        function requestIosCompassPermission() {
+          if (typeof DeviceOrientationEvent !== 'undefined' &&
+              typeof DeviceOrientationEvent.requestPermission === 'function') {
+            try {
+              DeviceOrientationEvent.requestPermission().then(function () {}, function () {});
+            } catch (e) {}
+          }
+        }
 
         function normalizeAddress(raw) {
           var s = trimText(raw)
@@ -534,6 +544,7 @@
           lastSpeakTime = now;
           if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
             try {
+              if (window.speechSynthesis.cancel) window.speechSynthesis.cancel();
               var u = new SpeechSynthesisUtterance(text);
               u.lang = 'ja-JP';
               u.rate = 1.0;
@@ -545,21 +556,26 @@
         function xhrJsonGet(url, timeoutMs, onSuccess, onFail) {
           var xhr = new XMLHttpRequest();
           var done = false;
+          function failOnce(msg) {
+            if (done) return;
+            done = true;
+            onFail(msg);
+          }
           xhr.open('GET', url, true);
           if ('timeout' in xhr) xhr.timeout = timeoutMs;
           xhr.onreadystatechange = function () {
             if (done || xhr.readyState !== 4) return;
-            done = true;
             if (xhr.status >= 200 && xhr.status < 300) {
+              done = true;
               try { onSuccess(JSON.parse(xhr.responseText)); }
               catch (e) { onFail('JSON解析エラー'); }
             } else {
-              onFail(xhr.status === 0 ? 'TLS/通信ブロック' : 'HTTP ' + xhr.status);
+              failOnce(xhr.status === 0 ? 'TLS/通信ブロック' : 'HTTP ' + xhr.status);
             }
           };
-          xhr.onerror = function () { if (!done) { done = true; onFail('通信エラー'); } };
-          xhr.ontimeout = function () { if (!done) { done = true; onFail('タイムアウト'); } };
-          try { xhr.send(); } catch (e) { if (!done) { done = true; onFail('送信エラー'); } }
+          xhr.onerror = function () { failOnce('通信エラー'); };
+          xhr.ontimeout = function () { failOnce('タイムアウト'); };
+          try { xhr.send(); } catch (e) { failOnce('送信エラー'); }
         }
 
         function updateRoadModeButton() {
@@ -573,16 +589,17 @@
           routeChoiceBar.className = show ? 'show' : '';
         }
 
-        function formatRouteSummary(label, route) {
+        function formatRouteSummary(label, route, isFallback) {
           if (!route) return label + '<br>取得不可';
           var km = ((route.distance || 0) / 1000).toFixed(1) + 'km';
           var min = Math.round((route.duration || 0) / 60) + '分';
-          return label + '<br>' + km + ' / ' + min;
+          var suffix = isFallback ? ' (代替)' : '';
+          return label + suffix + '<br>' + km + ' / ' + min;
         }
 
         function renderCandidateButtons() {
-          chooseLocalBtn.innerHTML = formatRouteSummary('下道', routeCandidates.local);
-          chooseHighwayBtn.innerHTML = formatRouteSummary('通常(高速含)', routeCandidates.highway);
+          chooseLocalBtn.innerHTML = formatRouteSummary('下道', routeCandidates.local, routeFallbackFlags.local);
+          chooseHighwayBtn.innerHTML = formatRouteSummary('通常(高速含)', routeCandidates.highway, routeFallbackFlags.highway);
           chooseLocalBtn.className = 'route-choice-btn' + (selectedRouteMode === 'local' ? ' active-local' : '');
           chooseHighwayBtn.className = 'route-choice-btn' + (selectedRouteMode === 'highway' ? ' active-highway' : '');
         }
@@ -653,6 +670,7 @@
           turnArrowEl.textContent = '⬆';
           guideTextEl.textContent =
             (selectedRouteMode === 'local' ? '下道' : '通常') +
+            (routeFallbackFlags[selectedRouteMode] ? '（代替）' : '') +
             'ルート（総距離 ' + formatKm(candidate.distance || 0) + '）';
 
           renderCandidateButtons();
@@ -660,6 +678,24 @@
           if (announce) {
             speak(selectedRouteMode === 'local' ? '下道ルートを選択しました' : '通常ルートを選択しました');
           }
+        }
+
+        function finalizeRouteChoices(isReroute) {
+          isFetchingRoute = false;
+          if (!routeCandidates.local && routeCandidates.highway) {
+            routeCandidates.local = routeCandidates.highway;
+            routeFallbackFlags.local = true;
+          } else if (!routeCandidates.highway && routeCandidates.local) {
+            routeCandidates.highway = routeCandidates.local;
+            routeFallbackFlags.highway = true;
+          }
+
+          if (!routeCandidates.local && !routeCandidates.highway) {
+            guideTextEl.textContent = 'ルートが見つかりません';
+            renderCandidateButtons();
+            return;
+          }
+          applySelectedRoute(selectedRouteMode, !isReroute);
         }
 
         function fetchRouteChoices(force, isReroute) {
@@ -670,6 +706,7 @@
           isFetchingRoute = true;
 
           routeCandidates = { local: null, highway: null };
+          routeFallbackFlags = { local: false, highway: false };
           showRouteChoiceBar(true);
           chooseLocalBtn.innerHTML = '下道<br>検索中...';
           chooseHighwayBtn.innerHTML = '通常(高速含)<br>検索中...';
@@ -678,28 +715,27 @@
             currentPos[1] + ',' + currentPos[0] + ';' + destPos[1] + ',' + destPos[0] +
             '?overview=simplified&geometries=geojson&steps=true';
 
-          var completed = 0;
-          function finishOne() {
-            completed += 1;
-            if (completed < 2) return;
-            isFetchingRoute = false;
-            if (!routeCandidates.local && !routeCandidates.highway) {
-              guideTextEl.textContent = 'ルートが見つかりません';
-              renderCandidateButtons();
-              return;
-            }
-            applySelectedRoute(selectedRouteMode, !isReroute);
-          }
-
-          xhrJsonGet(base + '&exclude=motorway', 12000, function (d) {
-            if (d && d.routes && d.routes.length) routeCandidates.local = d.routes[0];
-            finishOne();
-          }, finishOne);
-
+          // 1) まず通常ルートを取得（iOS/公開OSRMでの同時リクエスト失敗を抑える）
           xhrJsonGet(base, 12000, function (d) {
             if (d && d.routes && d.routes.length) routeCandidates.highway = d.routes[0];
-            finishOne();
-          }, finishOne);
+            renderCandidateButtons();
+
+            // 2) 続けて下道（exclude=motorway）を試行
+            xhrJsonGet(base + '&exclude=motorway', 12000, function (d2) {
+              if (d2 && d2.routes && d2.routes.length) routeCandidates.local = d2.routes[0];
+              finalizeRouteChoices(isReroute);
+            }, function () {
+              finalizeRouteChoices(isReroute);
+            });
+          }, function () {
+            // 通常側が失敗した場合でも下道側を単体試行
+            xhrJsonGet(base + '&exclude=motorway', 12000, function (d2) {
+              if (d2 && d2.routes && d2.routes.length) routeCandidates.local = d2.routes[0];
+              finalizeRouteChoices(isReroute);
+            }, function () {
+              finalizeRouteChoices(isReroute);
+            });
+          });
         }
 
         function updateDirectInfo() {
@@ -852,6 +888,7 @@
 
         function startTracking() {
           unlockAudio();
+          requestIosCompassPermission();
           if (!navigator.geolocation) { setStatus('位置情報非対応'); return; }
           followMode = true;
           lowAccuracyFallbackUsed = false;
@@ -866,6 +903,7 @@
           destPos = null;
           destLabel = '';
           routeCandidates = { local: null, highway: null };
+          routeFallbackFlags = { local: false, highway: false };
           routeLatLngs = [];
           routeSteps = [];
           spokenStepMap = {};
@@ -883,13 +921,18 @@
           if (gpsRetryTimer) { clearTimeout(gpsRetryTimer); gpsRetryTimer = null; }
           if (watchId !== null && navigator.geolocation) { navigator.geolocation.clearWatch(watchId); watchId = null; }
           releaseWakeLock();
-          clearDestination();
           startBtn.textContent = '開始';
           startBtn.className = '';
           speedEl.textContent = '-- km/h';
-          setStatus('ナビ終了');
+          setStatus('ナビ終了（目的地は保持）');
         }
 
+        if (compassEl) {
+          compassEl.addEventListener('click', function () {
+            unlockAudio();
+            requestIosCompassPermission();
+          });
+        }
         chooseLocalBtn.addEventListener('click', function () {
           unlockAudio();
           applySelectedRoute('local', true);
