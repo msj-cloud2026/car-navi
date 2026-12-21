@@ -22,51 +22,19 @@
       top: 0;
       left: 0;
       right: 0;
-      height: 114px;
+      height: 66px;
       background: #1b2631;
       border-bottom: 1px solid #333;
       padding: 6px 10px;
       box-sizing: border-box;
       z-index: 1000;
     }
-    #searchRow {
-      display: -webkit-flex;
-      display: flex;
-      -webkit-align-items: center;
-      align-items: center;
-      margin-bottom: 6px;
-      min-width: 0;
-    }
-    #searchInput {
-      -webkit-flex: 1 1 auto;
-      flex: 1 1 auto;
-      height: 36px;
-      padding: 0 8px;
-      border: 1px solid #546e7a;
-      border-radius: 6px;
-      background: #0f171e;
-      color: #fff;
-      font-size: 14px;
-      box-sizing: border-box;
-      min-width: 0;
-    }
-    #searchBtn {
-      min-width: 54px;
-      height: 36px;
-      margin-left: 5px;
-      background: #0277bd;
-    }
-    #clearBtn {
-      min-width: 54px;
-      height: 36px;
-      margin-left: 5px;
-      background: #b71c1c;
-    }
     #guideRow {
       display: -webkit-flex;
       display: flex;
       -webkit-align-items: center;
       align-items: center;
+      height: 100%;
       min-width: 0;
     }
     #turnArrow {
@@ -105,10 +73,56 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    #searchPopup {
+      display: none;
+      position: absolute;
+      left: 8px;
+      right: 8px;
+      bottom: 76px;
+      z-index: 1150;
+      background: rgba(15, 23, 30, 0.97);
+      border: 2px solid #4fc3f7;
+      border-radius: 8px;
+      padding: 8px;
+      box-sizing: border-box;
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.7);
+    }
+    #searchRow {
+      display: -webkit-flex;
+      display: flex;
+      -webkit-align-items: center;
+      align-items: center;
+      min-width: 0;
+    }
+    #searchInput {
+      -webkit-flex: 1 1 auto;
+      flex: 1 1 auto;
+      height: 40px;
+      padding: 0 10px;
+      border: 1px solid #546e7a;
+      border-radius: 6px;
+      background: #0b1116;
+      color: #fff;
+      font-size: 14px;
+      box-sizing: border-box;
+      min-width: 0;
+    }
+    #searchSubmitBtn {
+      min-width: 64px;
+      height: 40px;
+      margin-left: 6px;
+      background: #0277bd;
+    }
+    #searchCloseBtn {
+      min-width: 54px;
+      height: 40px;
+      margin-left: 6px;
+      background: #455a64;
+    }
     #searchCandidates {
       display: none;
       position: absolute;
-      top: 114px;
+      top: 66px;
       left: 8px;
       right: 8px;
       z-index: 1100;
@@ -168,11 +182,42 @@
     }
     #map {
       position: absolute;
-      top: 114px;
+      top: 66px;
       left: 0;
       right: 0;
-      bottom: 70px;
+      bottom: 66px;
       background: #222;
+    }
+    #mapHud {
+      position: absolute;
+      left: 10px;
+      bottom: 10px;
+      max-width: 72%;
+      z-index: 900;
+      pointer-events: none;
+      background: rgba(15, 23, 30, 0.88);
+      border: 1px solid #455a64;
+      border-radius: 8px;
+      padding: 6px 10px;
+      box-sizing: border-box;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+      line-height: 1.35;
+    }
+    #distSummary {
+      font-size: 13px;
+      font-weight: bold;
+      color: #4fc3f7;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #status {
+      font-size: 11px;
+      color: #eceff1;
+      margin-top: 1px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     #compass {
       position: absolute;
@@ -213,7 +258,7 @@
       left: 0;
       right: 0;
       bottom: 0;
-      height: 70px;
+      height: 66px;
       background: #181818;
       border-top: 1px solid #333;
       display: -webkit-flex;
@@ -227,39 +272,20 @@
       z-index: 1000;
       min-width: 0;
     }
-    #info {
-      -webkit-flex: 1 1 auto;
-      flex: 1 1 auto;
-      font-size: 12px;
-      line-height: 1.3;
-      overflow: hidden;
-      margin-right: 6px;
-      min-width: 0;
-    }
-    #distSummary {
-      font-size: 14px;
-      font-weight: bold;
-      color: #4fc3f7;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    #status {
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
     .btn-group {
       display: -webkit-flex;
       display: flex;
       -webkit-flex-shrink: 0;
       flex-shrink: 0;
+      width: 100%;
     }
     button {
-      min-width: 62px;
-      height: 46px;
+      -webkit-flex: 1 1 0;
+      flex: 1 1 0;
+      min-width: 0;
+      height: 48px;
       margin-left: 6px;
-      padding: 0 10px;
+      padding: 0 6px;
       border: none;
       border-radius: 6px;
       font-size: 12px;
@@ -267,24 +293,23 @@
       color: #fff;
       background: #2e7d32;
       -webkit-tap-highlight-color: rgba(255, 255, 255, 0.2);
+      white-space: nowrap;
     }
+    button:first-child { margin-left: 0; }
     button.loc { background: #00838f; }
     button.loc.active { background: #006064; box-shadow: inset 0 0 0 2px #84ffff; }
+    button.search-toggle { background: #0277bd; }
+    button.clear-btn { background: #b71c1c; }
     button.road-local { background: #558b2f; box-shadow: inset 0 0 0 2px #b9f6ca; }
     button.road-highway { background: #5e35b1; box-shadow: inset 0 0 0 2px #80d8ff; }
   </style>
 </head>
 <body>
   <div id="topBar">
-    <form id="searchRow">
-      <input id="searchInput" type="text" placeholder="例: 豊郷台 / 宇都宮市豊郷台 / 長田区腕塚町5-3-1">
-      <button id="searchBtn" type="submit">検索</button>
-      <button id="clearBtn" type="button">解除</button>
-    </form>
     <div id="guideRow">
       <div id="turnArrow">・</div>
       <div id="guideBody">
-        <div id="guideText">現在地ボタンでGPS取得、検索で候補を選択</div>
+        <div id="guideText">「現在地」でGPS取得、「検索」で目的地を指定</div>
         <div id="destInfo">目的地: 未設定</div>
       </div>
     </div>
@@ -293,19 +318,29 @@
   <div id="searchCandidates" role="listbox" aria-label="検索結果候補"></div>
 
   <div id="map">
+    <div id="mapHud">
+      <div id="distSummary">直線 -- km / 残 -- km</div>
+      <div id="status">待機中</div>
+    </div>
     <div id="compass" aria-label="方位 北">
       <span id="compassNeedle">▲</span>
       <span id="compassLabel">N</span>
     </div>
   </div>
 
+  <div id="searchPopup" aria-label="住所検索">
+    <form id="searchRow">
+      <input id="searchInput" type="text" placeholder="例: 豊郷台 / 宇都宮市豊郷台 / 長田区腕塚町5-3-1">
+      <button id="searchSubmitBtn" type="submit">確定</button>
+      <button id="searchCloseBtn" type="button">閉じる</button>
+    </form>
+  </div>
+
   <div id="panel">
-    <div id="info">
-      <div id="distSummary">直線 -- km / 残 -- km</div>
-      <div id="status">待機中</div>
-    </div>
     <div class="btn-group">
       <button id="locBtn" class="loc" type="button" aria-pressed="false">現在地</button>
+      <button id="searchBtn" class="search-toggle" type="button" aria-expanded="false">検索</button>
+      <button id="clearBtn" class="clear-btn" type="button">解除</button>
       <button id="roadModeBtn" class="road-local" type="button" role="switch" aria-checked="true">下道</button>
     </div>
   </div>
@@ -426,6 +461,7 @@
         var lastSpeakTime = 0;
         var isFetchingRoute = false;
         var routeConfirmedLabel = '';
+        var gpsAccuracyText = 'GPS未取得';
         var offRouteCount = 0;
         var avoidMotorway = true;
 
@@ -447,8 +483,11 @@
         var savedZoomBeforeTurn = null;
         var autoZoomActive = false;
 
+        var searchPopup = document.getElementById('searchPopup');
         var searchRow = document.getElementById('searchRow');
         var searchInput = document.getElementById('searchInput');
+        var searchBtn = document.getElementById('searchBtn');
+        var searchCloseBtn = document.getElementById('searchCloseBtn');
         var clearBtn = document.getElementById('clearBtn');
         var searchCandidatesEl = document.getElementById('searchCandidates');
         var turnArrowEl = document.getElementById('turnArrow');
@@ -461,6 +500,12 @@
         var compassNeedleEl = document.getElementById('compassNeedle');
 
         function setStatus(text) { statusEl.textContent = text; }
+        function refreshHudStatus() {
+          var parts = [];
+          if (routeConfirmedLabel) parts.push(routeConfirmedLabel);
+          if (gpsAccuracyText) parts.push(gpsAccuracyText);
+          setStatus(parts.length ? parts.join(' / ') : '待機中');
+        }
         function trimText(str) { return (str || '').replace(/^\s+|\s+$/g, ''); }
         function hasPrefecture(text) { return /^(北海道|東京都|大阪府|京都府|.{2,3}県)/.test(text); }
         function formatKm(meters) { return (meters < 0 ? 0 : meters / 1000).toFixed(2) + ' km'; }
@@ -471,6 +516,20 @@
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;');
+        }
+
+        function openSearchPopup() {
+          hideSearchCandidates();
+          if (searchPopup) searchPopup.style.display = 'block';
+          if (searchBtn) searchBtn.setAttribute('aria-expanded', 'true');
+          if (searchInput) {
+            try { searchInput.focus(); } catch (e) {}
+          }
+        }
+
+        function closeSearchPopup() {
+          if (searchPopup) searchPopup.style.display = 'none';
+          if (searchBtn) searchBtn.setAttribute('aria-expanded', 'false');
         }
 
         function updateDistanceSummary() {
@@ -828,7 +887,7 @@
           savedZoomBeforeTurn = null;
           turnArrowEl.textContent = '⬆';
           routeConfirmedLabel = (effectiveMode === 'local' ? '下道' : '通常') + 'ルート確定';
-          setStatus(routeConfirmedLabel);
+          refreshHudStatus();
           guideTextEl.textContent =
             (effectiveMode === 'local' ? '下道' : '通常') +
             'ルート（総距離 ' + formatKm(candidate.distance || 0) + '）';
@@ -850,7 +909,7 @@
               avoidMotorway = false;
               updateRoadModeButton();
               routeConfirmedLabel = '下道候補なしのため通常案内';
-              setStatus(routeConfirmedLabel);
+              refreshHudStatus();
             }
           } else if (!routeCandidates.highway && routeCandidates.local) {
             routeFallbackFlags.highway = true;
@@ -934,13 +993,15 @@
         }
 
         function startNavigationWithMode(mode, announce) {
+          closeSearchPopup();
           hideSearchCandidates();
           selectedRouteMode = (mode === 'highway') ? 'highway' : 'local';
           avoidMotorway = (selectedRouteMode === 'local');
           updateRoadModeButton();
 
           if (!destPos) {
-            setStatus(avoidMotorway ? '下道モードに設定' : '通常モードに設定');
+            routeConfirmedLabel = avoidMotorway ? '下道モード' : '通常モード';
+            refreshHudStatus();
             return;
           }
 
@@ -1008,9 +1069,9 @@
             var viewZoom = getDestinationZoom(lat, lng);
             map.setView(destPos, viewZoom, { animate: false });
             if (currentPos && calcDistance(currentPos[0], currentPos[1], lat, lng) >= LONG_DISTANCE_THRESHOLD_METERS) {
-              guideTextEl.textContent = '100km超のため約10km縮尺で表示。右下の「下道/通常」で開始';
+              guideTextEl.textContent = '100km超のため約10km縮尺で表示。「下道/通常」で開始';
             } else {
-              guideTextEl.textContent = '目的地を確認。右下の「下道/通常」でナビ開始';
+              guideTextEl.textContent = '目的地を確認。「下道/通常」でナビ開始';
             }
             setStatus('目的地を設定しました');
           }
@@ -1157,10 +1218,10 @@
           if (followMode && !autoZoomActive) {
             map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
           }
-          var hText = (typeof c.heading === 'number' && !isNaN(c.heading)) ? ' / ' + bearingToText(c.heading) : '';
-          var gpsText = '精度 ±' + acc + 'm' + hText;
+          var hText = (typeof c.heading === 'number' && !isNaN(c.heading)) ? ' ' + bearingToText(c.heading) : '';
+          gpsAccuracyText = '精度±' + acc + 'm' + hText;
           if (!isFetchingRoute) {
-            setStatus(routeConfirmedLabel ? (routeConfirmedLabel + ' / ' + gpsText) : gpsText);
+            refreshHudStatus();
           }
           updateDirectInfo();
 
@@ -1179,7 +1240,8 @@
           if (watchId !== null && navigator.geolocation) navigator.geolocation.clearWatch(watchId);
           watchId = navigator.geolocation.watchPosition(onPosition, function (err) {
             var code = err && err.code;
-            setStatus(code === 1 ? '位置情報が未許可です' : (code === 3 ? '測位タイムアウト' : '測位エラー'));
+            gpsAccuracyText = code === 1 ? '位置情報未許可' : (code === 3 ? '測位タイムアウト' : '測位エラー');
+            refreshHudStatus();
             updateLocButtonState();
             if (code !== 1 && !lowAccuracyFallbackUsed && !gpsRetryTimer) {
               lowAccuracyFallbackUsed = true;
@@ -1198,12 +1260,13 @@
 
         function ensureTracking(announceStart) {
           unlockAudio();
-          if (!navigator.geolocation) { setStatus('位置情報非対応'); return; }
+          if (!navigator.geolocation) { gpsAccuracyText = 'GPS非対応'; refreshHudStatus(); return; }
           followMode = true;
           requestWakeLock();
 
           if (!currentPos && navigator.geolocation.getCurrentPosition) {
-            setStatus('GPS取得中...');
+            gpsAccuracyText = 'GPS取得中...';
+            refreshHudStatus();
             try {
               navigator.geolocation.getCurrentPosition(function (pos) {
                 onPosition(pos);
@@ -1223,6 +1286,7 @@
         }
 
         function clearDestination() {
+          closeSearchPopup();
           hideSearchCandidates();
           navActive = false;
           pendingRouteAfterGps = false;
@@ -1243,10 +1307,10 @@
           if (destMarker) { map.removeLayer(destMarker); destMarker = null; }
           searchInput.value = '';
           turnArrowEl.textContent = '・';
-          guideTextEl.textContent = '現在地ボタンでGPS取得、検索で候補を選択';
+          guideTextEl.textContent = '「現在地」でGPS取得、「検索」で目的地を指定';
           destInfoEl.textContent = '目的地: 未設定';
           distSummaryEl.textContent = '直線 -- km / 残 -- km';
-          setStatus('待機中');
+          refreshHudStatus();
         }
 
         roadModeBtn.addEventListener('click', function () {
@@ -1255,6 +1319,7 @@
           startNavigationWithMode(nextMode, true);
         });
         locBtn.addEventListener('click', function () {
+          closeSearchPopup();
           hideSearchCandidates();
           followMode = true;
           autoZoomActive = false;
@@ -1264,21 +1329,33 @@
             map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
           }
         });
+        searchBtn.addEventListener('click', function () {
+          unlockAudio();
+          if (searchPopup && searchPopup.style.display === 'block') {
+            closeSearchPopup();
+          } else {
+            openSearchPopup();
+          }
+        });
+        searchCloseBtn.addEventListener('click', closeSearchPopup);
         searchRow.addEventListener('submit', function (e) {
           if (e && e.preventDefault) e.preventDefault();
           unlockAudio();
           var q = trimText(searchInput.value);
           if (!q) return;
+          closeSearchPopup();
           if (!hasPrefecture(q)) executeAddressSearch(q, DEFAULT_PREFECTURE + q);
           else executeAddressSearch(q, '');
         });
         clearBtn.addEventListener('click', clearDestination);
         map.on('click', function (e) {
+          closeSearchPopup();
           hideSearchCandidates();
           unlockAudio();
           setDestination(e.latlng.lat, e.latlng.lng, '地図 ' + e.latlng.lat.toFixed(4) + ',' + e.latlng.lng.toFixed(4), false);
         });
         map.on('dragstart', function () {
+          closeSearchPopup();
           hideSearchCandidates();
           followMode = false;
           autoZoomActive = false;
