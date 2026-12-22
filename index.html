@@ -87,6 +87,25 @@
       box-sizing: border-box;
       box-shadow: 0 6px 16px rgba(0, 0, 0, 0.7);
     }
+    #poiRow {
+      display: -webkit-flex;
+      display: flex;
+      -webkit-align-items: center;
+      align-items: center;
+      margin-top: 6px;
+      min-width: 0;
+    }
+    .poi-btn {
+      -webkit-flex: 1 1 0;
+      flex: 1 1 0;
+      height: 36px;
+      margin-left: 5px;
+      padding: 0 4px;
+      font-size: 12px;
+      background: #263238;
+      border: 1px solid #546e7a;
+    }
+    .poi-btn:first-child { margin-left: 0; }
     #routeTitle {
       font-size: 12px;
       color: #cfd8dc;
@@ -383,12 +402,17 @@
     </div>
   </div>
 
-  <div id="searchPopup" aria-label="住所検索">
+  <div id="searchPopup" aria-label="住所・周辺施設検索">
     <form id="searchRow">
       <input id="searchInput" type="text" placeholder="例: 豊郷台 / 宇都宮市豊郷台 / 長田区腕塚町5-3-1">
       <button id="searchSubmitBtn" type="submit">確定</button>
       <button id="searchCloseBtn" type="button">閉じる</button>
     </form>
+    <div id="poiRow" aria-label="周辺施設検索">
+      <button id="poiToiletBtn" class="poi-btn" type="button" data-poi="toilet">トイレ</button>
+      <button id="poiConvenienceBtn" class="poi-btn" type="button" data-poi="convenience">コンビニ</button>
+      <button id="poiFuelBtn" class="poi-btn" type="button" data-poi="fuel">給油</button>
+    </div>
   </div>
 
   <div id="routePopup" aria-label="ルート優先度選択">
@@ -440,7 +464,8 @@
         ],
         tileAttribution: '地理院タイル',
         addressSearchUrl: 'https://msearch.gsi.go.jp/address-search/AddressSearch?q={q}',
-        routeUrlTemplate: 'https://router.project-osrm.org/route/v1/driving/{coords}?overview=full&geometries=geojson&steps=true&alternatives={alternatives}'
+        routeUrlTemplate: 'https://router.project-osrm.org/route/v1/driving/{coords}?overview=full&geometries=geojson&steps=true&alternatives={alternatives}',
+        overpassUrl: 'https://overpass-api.de/api/interpreter?data={q}'
       };
 
       var LEAFLET_CANDIDATES = SERVICE_CONFIG.leafletCandidates;
@@ -496,6 +521,12 @@
           straight: '直進優先',
           distance: '距離優先',
           wide: '広路優先'
+        };
+
+        var POI_LABELS = {
+          toilet: 'トイレ',
+          convenience: 'コンビニ',
+          fuel: '給油'
         };
 
         var map = L.map('map', {
@@ -591,6 +622,7 @@
         var searchInput = document.getElementById('searchInput');
         var searchBtn = document.getElementById('searchBtn');
         var searchCloseBtn = document.getElementById('searchCloseBtn');
+        var poiBtns = document.querySelectorAll('.poi-btn');
         var routePopup = document.getElementById('routePopup');
         var routeBtn = document.getElementById('routeBtn');
         var routeCloseBtn = document.getElementById('routeCloseBtn');
@@ -745,10 +777,10 @@
           for (var i = 0; i < searchCandidateItems.length; i++) {
             var it = searchCandidateItems[i];
             var isSel = (i === selectedCandidateIndex);
-            var tagText = it.isExact ? '候補' : '参考';
+            var tagText = it.tag || (it.isExact ? '候補' : '参考');
             html += '<button type="button" class="candidate-item' + (isSel ? ' selected' : '') + '" data-idx="' + i + '">' +
               '<span class="candidate-title">' + (i + 1) + '. ' + escapeHtml(it.title) + '</span>' +
-              '<span class="candidate-tag">' + tagText + '</span>' +
+              '<span class="candidate-tag">' + escapeHtml(tagText) + '</span>' +
               '</button>';
           }
           searchCandidatesEl.innerHTML = html;
@@ -1544,7 +1576,8 @@
               lat: coords[1],
               lng: coords[0],
               title: title,
-              isExact: isExact
+              isExact: isExact,
+              tag: isExact ? '候補' : '参考'
             });
           }
           return items;
@@ -1585,6 +1618,77 @@
             hideSearchCandidates();
             guideTextEl.textContent = '検索通信エラー（' + (reason || '失敗') + '）';
             setStatus('検索エラー: ' + (reason || '失敗'));
+          });
+        }
+
+        function buildOverpassQuery(kind, lat, lng, radiusMeters) {
+          var filter = 'shop="convenience"';
+          if (kind === 'toilet') filter = 'amenity="toilets"';
+          else if (kind === 'fuel') filter = 'amenity="fuel"';
+          return '[out:json][timeout:10];(' +
+            'node[' + filter + '](around:' + radiusMeters + ',' + lat + ',' + lng + ');' +
+            'way[' + filter + '](around:' + radiusMeters + ',' + lat + ',' + lng + ');' +
+            ');out center 20;';
+        }
+
+        function searchNearbyPoi(kind, radiusMeters, expandedOnce) {
+          var basePos = currentPos || (map ? [map.getCenter().lat, map.getCenter().lng] : null);
+          if (!basePos) {
+            guideTextEl.textContent = '先に「現在地」でGPSを取得してください';
+            setStatus('現在地未取得');
+            return;
+          }
+          var label = POI_LABELS[kind] || '施設';
+          var radius = radiusMeters || 1500;
+          guideTextEl.textContent = label + '検索中（' + (radius / 1000).toFixed(1) + 'km圏内）...';
+          setStatus(label + '検索中');
+
+          var query = buildOverpassQuery(kind, basePos[0], basePos[1], radius);
+          var url = SERVICE_CONFIG.overpassUrl.replace('{q}', encodeURIComponent(query));
+
+          xhrJsonGet(url, 12000, function (data) {
+            var els = (data && data.elements) ? data.elements : [];
+            var items = [];
+            for (var i = 0; i < els.length; i++) {
+              var el = els[i];
+              var lat = (typeof el.lat === 'number') ? el.lat : (el.center && el.center.lat);
+              var lng = (typeof el.lon === 'number') ? el.lon : (el.center && el.center.lon);
+              if (typeof lat !== 'number' || typeof lng !== 'number') continue;
+              var tags = el.tags || {};
+              var name = tags['name:ja'] || tags.name || tags.brand || (label + '（名称なし）');
+              var distM = calcDistance(basePos[0], basePos[1], lat, lng);
+              items.push({
+                lat: lat,
+                lng: lng,
+                title: name,
+                distM: distM,
+                isExact: true,
+                tag: (distM / 1000).toFixed(1) + 'km'
+              });
+            }
+            items.sort(function (a, b) { return a.distM - b.distM; });
+            if (items.length > 5) items = items.slice(0, 5);
+
+            if (!items.length) {
+              if (!expandedOnce && radius < 5000) {
+                searchNearbyPoi(kind, 5000, true);
+                return;
+              }
+              hideSearchCandidates();
+              guideTextEl.textContent = '近くに' + label + 'が見つかりません';
+              setStatus(label + 'なし');
+              return;
+            }
+
+            searchCandidateItems = items;
+            selectedCandidateIndex = 0;
+            renderSearchCandidates();
+            guideTextEl.textContent = label + ' ' + items.length + '件からタップで選択';
+            setStatus(label + '検索完了');
+          }, function (reason) {
+            hideSearchCandidates();
+            guideTextEl.textContent = label + '検索エラー（' + (reason || '失敗') + '）';
+            setStatus('POIエラー: ' + (reason || '失敗'));
           });
         }
 
@@ -1651,235 +1755,3 @@
           if ('wakeLock' in navigator && navigator.wakeLock && navigator.wakeLock.request) {
             try {
               var p = navigator.wakeLock.request('screen');
-              if (p && p.then) p.then(function (lock) { wakeLockObj = lock; }, function () {});
-            } catch (e) {}
-          }
-        }
-
-        function onPosition(pos) {
-          var c = pos.coords;
-          var acc = Math.round(c.accuracy || 0);
-          var hadPos = !!currentPos;
-          var prevPos = currentPos;
-          lastFixTimeMs = new Date().getTime();
-          stopDeadReckoning();
-          offRouteCount = 0;
-
-          currentPos = [c.latitude, c.longitude];
-          currentSpeedKmh = (typeof c.speed === 'number' && !isNaN(c.speed) && c.speed >= 0) ? (c.speed * 3.6) : null;
-
-          if (typeof c.heading === 'number' && !isNaN(c.heading) && (currentSpeedKmh === null || currentSpeedKmh >= 2)) {
-            currentHeadingDeg = ((c.heading % 360) + 360) % 360;
-          } else if (prevPos && calcDistance(prevPos[0], prevPos[1], currentPos[0], currentPos[1]) >= 5) {
-            currentHeadingDeg = calcHeadingDeg(prevPos[0], prevPos[1], currentPos[0], currentPos[1]);
-          }
-
-          updateCarMarker(currentPos, currentHeadingDeg);
-          updateBearingLine();
-
-          if (followMode && !autoZoomActive) {
-            map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
-          }
-          var hText = (typeof c.heading === 'number' && !isNaN(c.heading)) ? ' ' + bearingToText(c.heading) : '';
-          gpsAccuracyText = '精度±' + acc + 'm' + hText;
-          if (!isFetchingRoute) {
-            refreshHudStatus();
-          }
-          updateDirectInfo();
-
-          if (destPos && (pendingRouteAfterGps || (!hadPos && navActive && !routeLatLngs.length))) {
-            fetchRouteChoices(true, false);
-            if (navActive) speak(ROUTE_MODE_LABELS[selectedRouteMode] + 'ルートで案内を開始します');
-          } else if (navActive && destPos && !routeLatLngs.length) {
-            fetchRouteChoices(true, false);
-          } else {
-            checkOffRoute(acc);
-          }
-          checkGuidance();
-
-          if (navActive && routeLatLngs && routeLatLngs.length >= 2) {
-            startDeadReckoningWatch();
-          }
-        }
-
-        function attachWatch(highAccuracy) {
-          if (watchId !== null && navigator.geolocation) navigator.geolocation.clearWatch(watchId);
-          watchId = navigator.geolocation.watchPosition(onPosition, function (err) {
-            var code = err && err.code;
-            gpsAccuracyText = code === 1 ? '位置情報未許可' : (code === 3 ? '測位タイムアウト' : '測位エラー');
-            refreshHudStatus();
-            updateLocButtonState();
-            if (navActive && routeLatLngs && routeLatLngs.length >= 2 && lastFixTimeMs > 0) {
-              startDeadReckoningWatch();
-            }
-            if (code !== 1 && !lowAccuracyFallbackUsed && !gpsRetryTimer) {
-              lowAccuracyFallbackUsed = true;
-              gpsRetryTimer = setTimeout(function () {
-                gpsRetryTimer = null;
-                attachWatch(false);
-              }, 3000);
-            }
-          }, {
-            enableHighAccuracy: highAccuracy,
-            maximumAge: highAccuracy ? 3000 : 15000,
-            timeout: highAccuracy ? 15000 : 25000
-          });
-          updateLocButtonState();
-        }
-
-        function ensureTracking(announceStart) {
-          unlockAudio();
-          if (!navigator.geolocation) { gpsAccuracyText = 'GPS非対応'; refreshHudStatus(); return; }
-          followMode = true;
-          requestWakeLock();
-
-          if (!currentPos && navigator.geolocation.getCurrentPosition) {
-            gpsAccuracyText = 'GPS取得中...';
-            refreshHudStatus();
-            try {
-              navigator.geolocation.getCurrentPosition(function (pos) {
-                onPosition(pos);
-              }, function () {}, {
-                enableHighAccuracy: true,
-                maximumAge: 5000,
-                timeout: 12000
-              });
-            } catch (e) {}
-          }
-
-          if (watchId === null) {
-            lowAccuracyFallbackUsed = false;
-            attachWatch(true);
-            if (announceStart) speak('GPS測位を開始します');
-          }
-        }
-
-        function clearDestination() {
-          stopDeadReckoning();
-          lastFixTimeMs = 0;
-          closeSearchPopup();
-          closeRoutePopup();
-          hideSearchCandidates();
-          navActive = false;
-          pendingRouteAfterGps = false;
-          autoZoomActive = false;
-          savedZoomBeforeTurn = null;
-          routeConfirmedLabel = '';
-          pendingTapPos = null;
-          viaPoints = [];
-          clearViaMarkers();
-          updateViaButtonState();
-          destPos = null;
-          destLabel = '';
-          lastRenderedHeading = null;
-          routeCandidates = { normal: null, straight: null, distance: null, wide: null };
-          lastRouteError = '';
-          activeRouteCoordsFull = [];
-          routeLatLngs = [];
-          routeSteps = [];
-          remainingRouteMeters = null;
-          spokenStepMap = {};
-          offRouteCount = 0;
-          clearActiveRouteLine();
-          updateBearingLine();
-          if (destMarker) { map.removeLayer(destMarker); destMarker = null; }
-          searchInput.value = '';
-          turnArrowEl.textContent = '・';
-          guideTextEl.textContent = '「現在地」でGPS取得、「検索」で目的地を指定';
-          destInfoEl.textContent = '目的地: 未設定';
-          distSummaryEl.textContent = '直線 -- km / 残 -- km';
-          refreshHudStatus();
-        }
-
-        updateRouteButtonState();
-
-        routeBtn.addEventListener('click', function () {
-          unlockAudio();
-          if (routePopup && routePopup.style.display === 'block') {
-            closeRoutePopup();
-          } else {
-            openRoutePopup();
-          }
-        });
-        routeCloseBtn.addEventListener('click', closeRoutePopup);
-
-        for (var i = 0; i < routeChoiceBtns.length; i++) {
-          routeChoiceBtns[i].addEventListener('click', function () {
-            var mode = this.getAttribute('data-mode') || 'normal';
-            unlockAudio();
-            closeRoutePopup();
-            startNavigationWithMode(mode, true);
-          });
-        }
-
-        locBtn.addEventListener('click', function () {
-          closeSearchPopup();
-          closeRoutePopup();
-          hideSearchCandidates();
-          followMode = true;
-          autoZoomActive = false;
-          savedZoomBeforeTurn = null;
-          ensureTracking(watchId === null);
-          if (currentPos) {
-            map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
-          }
-        });
-        searchBtn.addEventListener('click', function () {
-          unlockAudio();
-          if (searchPopup && searchPopup.style.display === 'block') {
-            closeSearchPopup();
-          } else {
-            openSearchPopup();
-          }
-        });
-        searchCloseBtn.addEventListener('click', closeSearchPopup);
-        searchRow.addEventListener('submit', function (e) {
-          if (e && e.preventDefault) e.preventDefault();
-          unlockAudio();
-          var q = trimText(searchInput.value);
-          if (!q) return;
-          closeSearchPopup();
-          if (!hasPrefecture(q)) executeAddressSearch(q, DEFAULT_PREFECTURE + q);
-          else executeAddressSearch(q, '');
-        });
-        viaBtn.addEventListener('click', function () {
-          closeSearchPopup();
-          closeRoutePopup();
-          hideSearchCandidates();
-          unlockAudio();
-          addViaPointFromPendingTap();
-        });
-        clearBtn.addEventListener('click', clearDestination);
-        map.on('zoomend', function () {
-          if (activeRouteCoordsFull && activeRouteCoordsFull.length >= 2) {
-            renderActiveRoutePolyline();
-          }
-        });
-        map.on('click', function (e) {
-          closeSearchPopup();
-          closeRoutePopup();
-          hideSearchCandidates();
-          unlockAudio();
-          pendingTapPos = [e.latlng.lat, e.latlng.lng];
-          updateViaButtonState();
-          if (navActive && destPos) {
-            guideTextEl.textContent = 'タップ位置を控えました。「経由」で経由地追加';
-            setStatus('経由候補あり');
-            return;
-          }
-          setDestination(e.latlng.lat, e.latlng.lng, '地図 ' + e.latlng.lat.toFixed(4) + ',' + e.latlng.lng.toFixed(4), false);
-          guideTextEl.textContent = '目的地を設定。「経由」で直前タップ位置を経由地化';
-        });
-        map.on('dragstart', function () {
-          closeSearchPopup();
-          closeRoutePopup();
-          hideSearchCandidates();
-          followMode = false;
-          autoZoomActive = false;
-          savedZoomBeforeTurn = null;
-        });
-      });
-    })();
-  </script>
-</body>
-</html>
