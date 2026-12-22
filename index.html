@@ -1,465 +1,4 @@
-<!DOCTYPE html>
-<html lang="ja">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <meta name="theme-color" content="#1b2631">
-  <title>軽量車載ナビ（候補選択・経由対応・レガシー互換版）</title>
-  <link id="leafletCss" rel="stylesheet" href="">
-  <style>
-    html, body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      font-family: sans-serif;
-      background: #111;
-      color: #fff;
-    }
-    #topBar {
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      height: 66px;
-      background: #1b2631;
-      border-bottom: 1px solid #333;
-      padding: 6px 10px;
-      box-sizing: border-box;
-      z-index: 1000;
-    }
-    #guideRow {
-      display: -webkit-flex;
-      display: flex;
-      -webkit-align-items: center;
-      align-items: center;
-      height: 100%;
-      min-width: 0;
-    }
-    #turnArrow {
-      width: 48px;
-      height: 48px;
-      line-height: 48px;
-      text-align: center;
-      font-size: 30px;
-      font-weight: 900;
-      color: #ffffff;
-      background: #7f0000;
-      border: 2px solid #ff5252;
-      border-radius: 8px;
-      margin-right: 10px;
-      -webkit-flex-shrink: 0;
-      flex-shrink: 0;
-    }
-    #guideBody {
-      -webkit-flex: 1 1 auto;
-      flex: 1 1 auto;
-      min-width: 0;
-    }
-    #guideText {
-      font-size: 15px;
-      font-weight: bold;
-      color: #ffeb3b;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    #destInfo {
-      font-size: 12px;
-      color: #cfd8dc;
-      margin-top: 2px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    #searchPopup, #routePopup {
-      display: none;
-      position: absolute;
-      left: 8px;
-      right: 8px;
-      bottom: 76px;
-      z-index: 1150;
-      background: rgba(15, 23, 30, 0.97);
-      border: 2px solid #4fc3f7;
-      border-radius: 8px;
-      padding: 8px;
-      box-sizing: border-box;
-      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.7);
-    }
-    #routeTitle {
-      font-size: 12px;
-      color: #cfd8dc;
-      margin-bottom: 6px;
-    }
-    #routeChoiceRow {
-      display: -webkit-flex;
-      display: flex;
-      -webkit-align-items: center;
-      align-items: center;
-      min-width: 0;
-    }
-    .route-choice-btn {
-      -webkit-flex: 1 1 0;
-      flex: 1 1 0;
-      height: 44px;
-      margin-left: 5px;
-      padding: 0 2px;
-      background: #263238;
-      border: 1px solid #607d8b;
-      font-size: 12px;
-    }
-    .route-choice-btn:first-child { margin-left: 0; }
-    .route-choice-btn.active {
-      background: #01579b;
-      border-color: #80d8ff;
-      color: #ffffff;
-      box-shadow: inset 0 0 0 1px #80d8ff;
-    }
-    #routeCloseRow {
-      margin-top: 6px;
-    }
-    #routeCloseBtn {
-      width: 100%;
-      height: 40px;
-      margin-left: 0;
-      background: #455a64;
-    }
-    #searchRow {
-      display: -webkit-flex;
-      display: flex;
-      -webkit-align-items: center;
-      align-items: center;
-      min-width: 0;
-    }
-    #searchInput {
-      -webkit-flex: 1 1 auto;
-      flex: 1 1 auto;
-      height: 40px;
-      padding: 0 10px;
-      border: 1px solid #546e7a;
-      border-radius: 6px;
-      background: #0b1116;
-      color: #fff;
-      font-size: 14px;
-      box-sizing: border-box;
-      min-width: 0;
-    }
-    #searchSubmitBtn {
-      min-width: 64px;
-      height: 40px;
-      margin-left: 6px;
-      background: #0277bd;
-    }
-    #searchCloseBtn {
-      min-width: 54px;
-      height: 40px;
-      margin-left: 6px;
-      background: #455a64;
-    }
-    #searchCandidates {
-      display: none;
-      position: absolute;
-      top: 66px;
-      left: 8px;
-      right: 8px;
-      z-index: 1100;
-      background: rgba(15, 23, 30, 0.97);
-      border: 2px solid #4fc3f7;
-      border-top: none;
-      border-radius: 0 0 8px 8px;
-      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.65);
-      overflow: hidden;
-    }
-    .candidate-item {
-      display: -webkit-flex;
-      display: flex;
-      -webkit-align-items: center;
-      align-items: center;
-      -webkit-justify-content: space-between;
-      justify-content: space-between;
-      width: 100%;
-      min-height: 44px;
-      margin: 0;
-      padding: 8px 10px;
-      border: none;
-      border-bottom: 1px solid #2c3e50;
-      border-radius: 0;
-      background: transparent;
-      color: #eceff1;
-      font-size: 13px;
-      font-weight: normal;
-      text-align: left;
-      box-sizing: border-box;
-    }
-    .candidate-item:last-child {
-      border-bottom: none;
-    }
-    .candidate-item.selected {
-      background: #01579b;
-      color: #ffffff;
-      font-weight: bold;
-    }
-    .candidate-title {
-      -webkit-flex: 1 1 auto;
-      flex: 1 1 auto;
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      padding-right: 8px;
-    }
-    .candidate-tag {
-      -webkit-flex-shrink: 0;
-      flex-shrink: 0;
-      font-size: 11px;
-      padding: 2px 6px;
-      border-radius: 4px;
-      background: #37474f;
-      color: #ffeb3b;
-    }
-    #map {
-      position: absolute;
-      top: 66px;
-      left: 0;
-      right: 0;
-      bottom: 66px;
-      background: #222;
-    }
-    .car-marker-wrap {
-      width: 32px;
-      height: 32px;
-      pointer-events: none;
-    }
-    .car-arrow-rotator {
-      width: 32px;
-      height: 32px;
-      text-align: center;
-      line-height: 32px;
-      -webkit-transform: rotate(0deg);
-      transform: rotate(0deg);
-      -webkit-transform-origin: 50% 50%;
-      transform-origin: 50% 50%;
-    }
-    #mapHud {
-      position: absolute;
-      left: 10px;
-      bottom: 10px;
-      max-width: 72%;
-      z-index: 900;
-      pointer-events: none;
-      background: rgba(15, 23, 30, 0.88);
-      border: 1px solid #455a64;
-      border-radius: 8px;
-      padding: 6px 10px;
-      box-sizing: border-box;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
-      line-height: 1.35;
-    }
-    #distSummary {
-      font-size: 13px;
-      font-weight: bold;
-      color: #4fc3f7;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    #status {
-      font-size: 11px;
-      color: #eceff1;
-      margin-top: 1px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    #compass {
-      position: absolute;
-      top: 10px;
-      right: 10px;
-      width: 46px;
-      height: 46px;
-      border-radius: 23px;
-      background: rgba(15, 23, 30, 0.88);
-      border: 2px solid #cfd8dc;
-      box-sizing: border-box;
-      z-index: 900;
-      pointer-events: none;
-      text-align: center;
-      line-height: 1.05;
-      padding-top: 5px;
-      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
-    }
-    #compassNeedle {
-      display: block;
-      font-size: 12px;
-      color: #ff5252;
-      font-weight: 900;
-      -webkit-transform: rotate(0deg);
-      transform: rotate(0deg);
-      -webkit-transform-origin: 50% 65%;
-      transform-origin: 50% 65%;
-    }
-    #compassLabel {
-      display: block;
-      font-size: 15px;
-      font-weight: 900;
-      color: #ffffff;
-      margin-top: 1px;
-    }
-    #panel {
-      position: absolute;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      height: 66px;
-      background: #181818;
-      border-top: 1px solid #333;
-      display: -webkit-flex;
-      display: flex;
-      -webkit-align-items: center;
-      align-items: center;
-      -webkit-justify-content: space-between;
-      justify-content: space-between;
-      padding: 0 8px;
-      box-sizing: border-box;
-      z-index: 1000;
-      min-width: 0;
-    }
-    .btn-group {
-      display: -webkit-flex;
-      display: flex;
-      -webkit-flex-shrink: 0;
-      flex-shrink: 0;
-      width: 100%;
-    }
-    button {
-      -webkit-flex: 1 1 0;
-      flex: 1 1 0;
-      min-width: 0;
-      height: 48px;
-      margin-left: 5px;
-      padding: 0 4px;
-      border: none;
-      border-radius: 6px;
-      font-size: 12px;
-      font-weight: bold;
-      color: #fff;
-      background: #2e7d32;
-      -webkit-tap-highlight-color: rgba(255, 255, 255, 0.2);
-      white-space: nowrap;
-    }
-    button:first-child { margin-left: 0; }
-    button.loc { background: #00838f; }
-    button.loc.active { background: #006064; box-shadow: inset 0 0 0 2px #84ffff; }
-    button.search-toggle { background: #0277bd; }
-    button.via-btn { background: #ef6c00; }
-    button.via-btn.ready { background: #ff8f00; box-shadow: inset 0 0 0 2px #ffe082; }
-    button.clear-btn { background: #b71c1c; }
-    button.route-btn { background: #5e35b1; }
-    button.route-btn.open { background: #4527a0; box-shadow: inset 0 0 0 2px #80d8ff; }
-  </style>
-</head>
-<body>
-  <div id="topBar">
-    <div id="guideRow">
-      <div id="turnArrow">・</div>
-      <div id="guideBody">
-        <div id="guideText">「現在地」でGPS取得、「検索」で目的地を指定</div>
-        <div id="destInfo">目的地: 未設定</div>
-      </div>
-    </div>
-  </div>
-
-  <div id="searchCandidates" role="listbox" aria-label="検索結果候補"></div>
-
-  <div id="map">
-    <div id="mapHud">
-      <div id="distSummary">直線 -- km / 残 -- km</div>
-      <div id="status">待機中</div>
-    </div>
-    <div id="compass" aria-label="方位 北">
-      <span id="compassNeedle">▲</span>
-      <span id="compassLabel">N</span>
-    </div>
-  </div>
-
-  <div id="searchPopup" aria-label="住所検索">
-    <form id="searchRow">
-      <input id="searchInput" type="text" placeholder="例: 豊郷台 / 宇都宮市豊郷台 / 長田区腕塚町5-3-1">
-      <button id="searchSubmitBtn" type="submit">確定</button>
-      <button id="searchCloseBtn" type="button">閉じる</button>
-    </form>
-  </div>
-
-  <div id="routePopup" aria-label="ルート優先度選択">
-    <div id="routeTitle">ルート候補を選択（OSRM取得候補から比較）</div>
-    <div id="routeChoiceRow">
-      <button id="routeNormalBtn" class="route-choice-btn active" type="button" data-mode="normal">通常</button>
-      <button id="routeStraightBtn" class="route-choice-btn" type="button" data-mode="straight">直進優先</button>
-      <button id="routeDistanceBtn" class="route-choice-btn" type="button" data-mode="distance">距離優先</button>
-      <button id="routeWideBtn" class="route-choice-btn" type="button" data-mode="wide">広路優先</button>
-    </div>
-    <div id="routeCloseRow">
-      <button id="routeCloseBtn" type="button">閉じる</button>
-    </div>
-  </div>
-
-  <div id="panel">
-    <div class="btn-group">
-      <button id="locBtn" class="loc" type="button" aria-pressed="false">現在地</button>
-      <button id="searchBtn" class="search-toggle" type="button" aria-expanded="false">検索</button>
-      <button id="viaBtn" class="via-btn" type="button">経由</button>
-      <button id="clearBtn" class="clear-btn" type="button">解除</button>
-      <button id="routeBtn" class="route-btn" type="button" aria-expanded="false">ルート</button>
-    </div>
-  </div>
-
-  <script>
-    (function () {
-      // =========================================================
-      // 外部サービス参照先（URL・CDN・APIが変わったらここだけ変更）
-      // =========================================================
-      var SERVICE_CONFIG = {
-        leafletCandidates: [
-          {
-            js: 'https://unpkg.com/leaflet@1.7.1/dist/leaflet.js',
-            css: 'https://unpkg.com/leaflet@1.7.1/dist/leaflet.css'
-          },
-          {
-            js: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/leaflet.js',
-            css: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/leaflet.css'
-          },
-          {
-            js: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
-            css: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'
-          }
-        ],
-        tileUrls: [
-          'https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png',
-          'https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png'
-        ],
-        tileAttribution: '地理院タイル',
-        addressSearchUrl: 'https://msearch.gsi.go.jp/address-search/AddressSearch?q={q}',
-        routeUrlTemplate: 'https://router.project-osrm.org/route/v1/driving/{coords}?overview=full&geometries=geojson&steps=true&alternatives={alternatives}'
-      };
-
-      var LEAFLET_CANDIDATES = SERVICE_CONFIG.leafletCandidates;
-
-      function loadLeafletWithFallback(onReady) {
-        var idx = 0;
-        var cssLink = document.getElementById('leafletCss');
-
-        function tryNext() {
-          if (typeof window.L !== 'undefined') {
-            onReady();
-            return;
-          }
-          if (idx >= LEAFLET_CANDIDATES.length) {
-            document.getElementById('guideText').textContent = '地図ライブラリの読み込みに失敗しました';
-            document.getElementById('status').textContent = 'CDN/TLSを確認';
-            return;
-          }
-          var item = LEAFLET_CANDIDATES[idx++];
+= LEAFLET_CANDIDATES[idx++];
           if (cssLink && item.css) cssLink.href = item.css;
 
           var script = document.createElement('script');
@@ -496,6 +35,12 @@
           straight: '直進優先',
           distance: '距離優先',
           wide: '広路優先'
+        };
+
+        var POI_LABELS = {
+          toilet: 'トイレ',
+          convenience: 'コンビニ',
+          fuel: '給油'
         };
 
         var map = L.map('map', {
@@ -591,6 +136,7 @@
         var searchInput = document.getElementById('searchInput');
         var searchBtn = document.getElementById('searchBtn');
         var searchCloseBtn = document.getElementById('searchCloseBtn');
+        var poiBtns = document.querySelectorAll('.poi-btn');
         var routePopup = document.getElementById('routePopup');
         var routeBtn = document.getElementById('routeBtn');
         var routeCloseBtn = document.getElementById('routeCloseBtn');
@@ -745,10 +291,10 @@
           for (var i = 0; i < searchCandidateItems.length; i++) {
             var it = searchCandidateItems[i];
             var isSel = (i === selectedCandidateIndex);
-            var tagText = it.isExact ? '候補' : '参考';
+            var tagText = it.tag || (it.isExact ? '候補' : '参考');
             html += '<button type="button" class="candidate-item' + (isSel ? ' selected' : '') + '" data-idx="' + i + '">' +
               '<span class="candidate-title">' + (i + 1) + '. ' + escapeHtml(it.title) + '</span>' +
-              '<span class="candidate-tag">' + tagText + '</span>' +
+              '<span class="candidate-tag">' + escapeHtml(tagText) + '</span>' +
               '</button>';
           }
           searchCandidatesEl.innerHTML = html;
@@ -1544,7 +1090,8 @@
               lat: coords[1],
               lng: coords[0],
               title: title,
-              isExact: isExact
+              isExact: isExact,
+              tag: isExact ? '候補' : '参考'
             });
           }
           return items;
@@ -1585,6 +1132,77 @@
             hideSearchCandidates();
             guideTextEl.textContent = '検索通信エラー（' + (reason || '失敗') + '）';
             setStatus('検索エラー: ' + (reason || '失敗'));
+          });
+        }
+
+        function buildOverpassQuery(kind, lat, lng, radiusMeters) {
+          var filter = 'shop="convenience"';
+          if (kind === 'toilet') filter = 'amenity="toilets"';
+          else if (kind === 'fuel') filter = 'amenity="fuel"';
+          return '[out:json][timeout:10];(' +
+            'node[' + filter + '](around:' + radiusMeters + ',' + lat + ',' + lng + ');' +
+            'way[' + filter + '](around:' + radiusMeters + ',' + lat + ',' + lng + ');' +
+            ');out center 20;';
+        }
+
+        function searchNearbyPoi(kind, radiusMeters, expandedOnce) {
+          var basePos = currentPos || (map ? [map.getCenter().lat, map.getCenter().lng] : null);
+          if (!basePos) {
+            guideTextEl.textContent = '先に「現在地」でGPSを取得してください';
+            setStatus('現在地未取得');
+            return;
+          }
+          var label = POI_LABELS[kind] || '施設';
+          var radius = radiusMeters || 1500;
+          guideTextEl.textContent = label + '検索中（' + (radius / 1000).toFixed(1) + 'km圏内）...';
+          setStatus(label + '検索中');
+
+          var query = buildOverpassQuery(kind, basePos[0], basePos[1], radius);
+          var url = SERVICE_CONFIG.overpassUrl.replace('{q}', encodeURIComponent(query));
+
+          xhrJsonGet(url, 12000, function (data) {
+            var els = (data && data.elements) ? data.elements : [];
+            var items = [];
+            for (var i = 0; i < els.length; i++) {
+              var el = els[i];
+              var lat = (typeof el.lat === 'number') ? el.lat : (el.center && el.center.lat);
+              var lng = (typeof el.lon === 'number') ? el.lon : (el.center && el.center.lon);
+              if (typeof lat !== 'number' || typeof lng !== 'number') continue;
+              var tags = el.tags || {};
+              var name = tags['name:ja'] || tags.name || tags.brand || (label + '（名称なし）');
+              var distM = calcDistance(basePos[0], basePos[1], lat, lng);
+              items.push({
+                lat: lat,
+                lng: lng,
+                title: name,
+                distM: distM,
+                isExact: true,
+                tag: (distM / 1000).toFixed(1) + 'km'
+              });
+            }
+            items.sort(function (a, b) { return a.distM - b.distM; });
+            if (items.length > 5) items = items.slice(0, 5);
+
+            if (!items.length) {
+              if (!expandedOnce && radius < 5000) {
+                searchNearbyPoi(kind, 5000, true);
+                return;
+              }
+              hideSearchCandidates();
+              guideTextEl.textContent = '近くに' + label + 'が見つかりません';
+              setStatus(label + 'なし');
+              return;
+            }
+
+            searchCandidateItems = items;
+            selectedCandidateIndex = 0;
+            renderSearchCandidates();
+            guideTextEl.textContent = label + ' ' + items.length + '件からタップで選択';
+            setStatus(label + '検索完了');
+          }, function (reason) {
+            hideSearchCandidates();
+            guideTextEl.textContent = label + '検索エラー（' + (reason || '失敗') + '）';
+            setStatus('POIエラー: ' + (reason || '失敗'));
           });
         }
 
@@ -1812,6 +1430,15 @@
           });
         }
 
+        for (var j = 0; j < poiBtns.length; j++) {
+          poiBtns[j].addEventListener('click', function () {
+            var kind = this.getAttribute('data-poi') || 'convenience';
+            unlockAudio();
+            closeSearchPopup();
+            searchNearbyPoi(kind, 1500, false);
+          });
+        }
+
         locBtn.addEventListener('click', function () {
           closeSearchPopup();
           closeRoutePopup();
@@ -1883,7 +1510,3 @@
   </script>
 </body>
 </html>
-更新後の確認ポイント
-ルートポップアップ：1行目に4ボタン並ぶため、幅320px前後の古いAndroid端末で文字が切れる場合は .route-choice-btn の font-size を 11px に調整してください。
-
-トンネル仮送り：実機で位置情報をオフにしたあと、4秒経過で「トンネル推測」に切り替わり、60秒で自動停止するか確認してください。
