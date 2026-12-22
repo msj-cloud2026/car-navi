@@ -417,7 +417,7 @@
   <script>
     (function () {
       // =========================================================
-      // 外部サービス参照先（URL・CDN・APIが変わったらここだけ変更）
+      // 外部サービス参照先（レガシー端末向けに Leaflet 1.7.1 系のみ）
       // =========================================================
       var SERVICE_CONFIG = {
         leafletCandidates: [
@@ -428,10 +428,6 @@
           {
             js: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/leaflet.js',
             css: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/leaflet.css'
-          },
-          {
-            js: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
-            css: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'
           }
         ],
         tileUrls: [
@@ -479,6 +475,7 @@
         var L = window.L;
         var OFF_ROUTE_METERS = 80;
         var ROUTE_COOLDOWN_MS = 60000;
+        var ROUTE_RETRY_COOLDOWN_MS = 12000;
         var DEFAULT_PREFECTURE = '兵庫県';
         var LONG_DISTANCE_THRESHOLD_METERS = 100000;
         var LONG_DISTANCE_VIEW_METERS = 10000;
@@ -557,6 +554,7 @@
         var remainingRouteMeters = null;
         var spokenStepMap = {};
         var lastRouteFetchTime = 0;
+        var lastRouteFailTime = 0;
         var lastSpeakTime = 0;
         var isFetchingRoute = false;
         var routeConfirmedLabel = '';
@@ -1344,6 +1342,9 @@
 
           if (!routeCandidates.normal && !routeCandidates.straight && !routeCandidates.distance && !routeCandidates.wide) {
             var reason = lastRouteError || '取得不可';
+            lastRouteFailTime = new Date().getTime();
+            // 失敗時はクールダウンを解除して再試行しやすくする
+            lastRouteFetchTime = 0;
             routeConfirmedLabel = '';
             guideTextEl.textContent = 'ルート取得不可（' + reason + '）';
             setStatus('ルートエラー: ' + reason);
@@ -1351,6 +1352,7 @@
             return;
           }
 
+          lastRouteFailTime = 0;
           applySelectedRoute(selectedRouteMode, !isReroute);
         }
 
@@ -1367,9 +1369,13 @@
 
         function fetchRouteChoices(force, isReroute) {
           if (!currentPos || !destPos) return;
-          if (isFetchingRoute && !force) return;
+          if (isFetchingRoute) return;
           var now = new Date().getTime();
-          if (!force && now - lastRouteFetchTime < ROUTE_COOLDOWN_MS) return;
+          if (!force) {
+            if (lastRouteFailTime && (now - lastRouteFailTime < ROUTE_RETRY_COOLDOWN_MS)) return;
+            if (lastRouteFetchTime && (now - lastRouteFetchTime < ROUTE_COOLDOWN_MS)) return;
+          }
+          var prevFetchTime = lastRouteFetchTime;
           lastRouteFetchTime = now;
           isFetchingRoute = true;
           pendingRouteAfterGps = false;
@@ -1388,6 +1394,7 @@
             var routes = (d && d.routes) ? d.routes : [];
             if (!routes.length) {
               lastRouteError = (d && d.code) ? d.code : 'ルートなし';
+              lastRouteFetchTime = prevFetchTime;
               finalizeRouteChoices(isReroute);
               return;
             }
@@ -1398,6 +1405,7 @@
             finalizeRouteChoices(isReroute);
           }, function (reason) {
             lastRouteError = reason || '取得不可';
+            lastRouteFetchTime = prevFetchTime;
             finalizeRouteChoices(isReroute);
           });
         }
@@ -1499,6 +1507,7 @@
           savedZoomBeforeTurn = null;
           routeCandidates = { normal: null, straight: null, distance: null, wide: null };
           lastRouteError = '';
+          lastRouteFailTime = 0;
           activeRouteCoordsFull = [];
           routeLatLngs = [];
           routeSteps = [];
@@ -1691,7 +1700,7 @@
             fetchRouteChoices(true, false);
             if (navActive) speak(ROUTE_MODE_LABELS[selectedRouteMode] + 'ルートで案内を開始します');
           } else if (navActive && destPos && !routeLatLngs.length) {
-            fetchRouteChoices(true, false);
+            fetchRouteChoices(false, false);
           } else {
             checkOffRoute(acc);
           }
@@ -1774,6 +1783,7 @@
           lastRenderedHeading = null;
           routeCandidates = { normal: null, straight: null, distance: null, wide: null };
           lastRouteError = '';
+          lastRouteFailTime = 0;
           activeRouteCoordsFull = [];
           routeLatLngs = [];
           routeSteps = [];
