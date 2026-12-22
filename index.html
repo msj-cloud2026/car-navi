@@ -87,25 +87,6 @@
       box-sizing: border-box;
       box-shadow: 0 6px 16px rgba(0, 0, 0, 0.7);
     }
-    #poiRow {
-      display: -webkit-flex;
-      display: flex;
-      -webkit-align-items: center;
-      align-items: center;
-      margin-top: 6px;
-      min-width: 0;
-    }
-    .poi-btn {
-      -webkit-flex: 1 1 0;
-      flex: 1 1 0;
-      height: 36px;
-      margin-left: 5px;
-      padding: 0 4px;
-      font-size: 12px;
-      background: #263238;
-      border: 1px solid #546e7a;
-    }
-    .poi-btn:first-child { margin-left: 0; }
     #routeTitle {
       font-size: 12px;
       color: #cfd8dc;
@@ -402,17 +383,12 @@
     </div>
   </div>
 
-  <div id="searchPopup" aria-label="住所・周辺施設検索">
+  <div id="searchPopup" aria-label="住所検索">
     <form id="searchRow">
       <input id="searchInput" type="text" placeholder="例: 豊郷台 / 宇都宮市豊郷台 / 長田区腕塚町5-3-1">
       <button id="searchSubmitBtn" type="submit">確定</button>
       <button id="searchCloseBtn" type="button">閉じる</button>
     </form>
-    <div id="poiRow" aria-label="周辺施設検索">
-      <button id="poiToiletBtn" class="poi-btn" type="button" data-poi="toilet">トイレ</button>
-      <button id="poiConvenienceBtn" class="poi-btn" type="button" data-poi="convenience">コンビニ</button>
-      <button id="poiFuelBtn" class="poi-btn" type="button" data-poi="fuel">給油</button>
-    </div>
   </div>
 
   <div id="routePopup" aria-label="ルート優先度選択">
@@ -464,8 +440,7 @@
         ],
         tileAttribution: '地理院タイル',
         addressSearchUrl: 'https://msearch.gsi.go.jp/address-search/AddressSearch?q={q}',
-        routeUrlTemplate: 'https://router.project-osrm.org/route/v1/driving/{coords}?overview=full&geometries=geojson&steps=true&alternatives={alternatives}',
-        overpassUrl: 'https://overpass-api.de/api/interpreter?data={q}'
+        routeUrlTemplate: 'https://router.project-osrm.org/route/v1/driving/{coords}?overview=full&geometries=geojson&steps=true&alternatives={alternatives}'
       };
 
       var LEAFLET_CANDIDATES = SERVICE_CONFIG.leafletCandidates;
@@ -521,12 +496,6 @@
           straight: '直進優先',
           distance: '距離優先',
           wide: '広路優先'
-        };
-
-        var POI_LABELS = {
-          toilet: 'トイレ',
-          convenience: 'コンビニ',
-          fuel: '給油'
         };
 
         var map = L.map('map', {
@@ -622,7 +591,6 @@
         var searchInput = document.getElementById('searchInput');
         var searchBtn = document.getElementById('searchBtn');
         var searchCloseBtn = document.getElementById('searchCloseBtn');
-        var poiBtns = document.querySelectorAll('.poi-btn');
         var routePopup = document.getElementById('routePopup');
         var routeBtn = document.getElementById('routeBtn');
         var routeCloseBtn = document.getElementById('routeCloseBtn');
@@ -777,10 +745,10 @@
           for (var i = 0; i < searchCandidateItems.length; i++) {
             var it = searchCandidateItems[i];
             var isSel = (i === selectedCandidateIndex);
-            var tagText = it.tag || (it.isExact ? '候補' : '参考');
+            var tagText = it.isExact ? '候補' : '参考';
             html += '<button type="button" class="candidate-item' + (isSel ? ' selected' : '') + '" data-idx="' + i + '">' +
               '<span class="candidate-title">' + (i + 1) + '. ' + escapeHtml(it.title) + '</span>' +
-              '<span class="candidate-tag">' + escapeHtml(tagText) + '</span>' +
+              '<span class="candidate-tag">' + tagText + '</span>' +
               '</button>';
           }
           searchCandidatesEl.innerHTML = html;
@@ -1576,8 +1544,7 @@
               lat: coords[1],
               lng: coords[0],
               title: title,
-              isExact: isExact,
-              tag: isExact ? '候補' : '参考'
+              isExact: isExact
             });
           }
           return items;
@@ -1618,77 +1585,6 @@
             hideSearchCandidates();
             guideTextEl.textContent = '検索通信エラー（' + (reason || '失敗') + '）';
             setStatus('検索エラー: ' + (reason || '失敗'));
-          });
-        }
-
-        function buildOverpassQuery(kind, lat, lng, radiusMeters) {
-          var filter = 'shop="convenience"';
-          if (kind === 'toilet') filter = 'amenity="toilets"';
-          else if (kind === 'fuel') filter = 'amenity="fuel"';
-          return '[out:json][timeout:10];(' +
-            'node[' + filter + '](around:' + radiusMeters + ',' + lat + ',' + lng + ');' +
-            'way[' + filter + '](around:' + radiusMeters + ',' + lat + ',' + lng + ');' +
-            ');out center 20;';
-        }
-
-        function searchNearbyPoi(kind, radiusMeters, expandedOnce) {
-          var basePos = currentPos || (map ? [map.getCenter().lat, map.getCenter().lng] : null);
-          if (!basePos) {
-            guideTextEl.textContent = '先に「現在地」でGPSを取得してください';
-            setStatus('現在地未取得');
-            return;
-          }
-          var label = POI_LABELS[kind] || '施設';
-          var radius = radiusMeters || 1500;
-          guideTextEl.textContent = label + '検索中（' + (radius / 1000).toFixed(1) + 'km圏内）...';
-          setStatus(label + '検索中');
-
-          var query = buildOverpassQuery(kind, basePos[0], basePos[1], radius);
-          var url = SERVICE_CONFIG.overpassUrl.replace('{q}', encodeURIComponent(query));
-
-          xhrJsonGet(url, 12000, function (data) {
-            var els = (data && data.elements) ? data.elements : [];
-            var items = [];
-            for (var i = 0; i < els.length; i++) {
-              var el = els[i];
-              var lat = (typeof el.lat === 'number') ? el.lat : (el.center && el.center.lat);
-              var lng = (typeof el.lon === 'number') ? el.lon : (el.center && el.center.lon);
-              if (typeof lat !== 'number' || typeof lng !== 'number') continue;
-              var tags = el.tags || {};
-              var name = tags['name:ja'] || tags.name || tags.brand || (label + '（名称なし）');
-              var distM = calcDistance(basePos[0], basePos[1], lat, lng);
-              items.push({
-                lat: lat,
-                lng: lng,
-                title: name,
-                distM: distM,
-                isExact: true,
-                tag: (distM / 1000).toFixed(1) + 'km'
-              });
-            }
-            items.sort(function (a, b) { return a.distM - b.distM; });
-            if (items.length > 5) items = items.slice(0, 5);
-
-            if (!items.length) {
-              if (!expandedOnce && radius < 5000) {
-                searchNearbyPoi(kind, 5000, true);
-                return;
-              }
-              hideSearchCandidates();
-              guideTextEl.textContent = '近くに' + label + 'が見つかりません';
-              setStatus(label + 'なし');
-              return;
-            }
-
-            searchCandidateItems = items;
-            selectedCandidateIndex = 0;
-            renderSearchCandidates();
-            guideTextEl.textContent = label + ' ' + items.length + '件からタップで選択';
-            setStatus(label + '検索完了');
-          }, function (reason) {
-            hideSearchCandidates();
-            guideTextEl.textContent = label + '検索エラー（' + (reason || '失敗') + '）';
-            setStatus('POIエラー: ' + (reason || '失敗'));
           });
         }
 
@@ -1913,15 +1809,6 @@
             unlockAudio();
             closeRoutePopup();
             startNavigationWithMode(mode, true);
-          });
-        }
-
-        for (var j = 0; j < poiBtns.length; j++) {
-          poiBtns[j].addEventListener('click', function () {
-            var kind = this.getAttribute('data-poi') || 'convenience';
-            unlockAudio();
-            closeSearchPopup();
-            searchNearbyPoi(kind, 1500, false);
           });
         }
 
