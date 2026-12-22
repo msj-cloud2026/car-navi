@@ -224,6 +224,21 @@
       bottom: 66px;
       background: #222;
     }
+    .car-marker-wrap {
+      width: 32px;
+      height: 32px;
+      pointer-events: none;
+    }
+    .car-arrow-rotator {
+      width: 32px;
+      height: 32px;
+      text-align: center;
+      line-height: 32px;
+      -webkit-transform: rotate(0deg);
+      transform: rotate(0deg);
+      -webkit-transform-origin: 50% 50%;
+      transform-origin: 50% 50%;
+    }
     #mapHud {
       position: absolute;
       left: 10px;
@@ -509,9 +524,12 @@
         mountTileLayer();
 
         var marker = null;
+        var currentHeadingDeg = 0;
+        var lastRenderedHeading = null;
         var destMarker = null;
         var viaMarkers = [];
         var activeRouteLine = null;
+        var bearingLine = null;
 
         var currentPos = null;
         var viaPoints = [];
@@ -626,7 +644,6 @@
           if (routeBtn) {
             routeBtn.className = isOpen ? 'route-btn open' : 'route-btn';
             routeBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-            routeBtn.textContent = 'ルート(' + (ROUTE_MODE_LABELS[selectedRouteMode] || '通常').charAt(0) + ')';
             if (selectedRouteMode === 'straight') routeBtn.textContent = '直進';
             else if (selectedRouteMode === 'distance') routeBtn.textContent = '距離';
             else routeBtn.textContent = 'ルート';
@@ -787,11 +804,84 @@
           return dirs[Math.round((((brng % 360) + 360) % 360) / 45) % 8];
         }
 
-        function calcBearingText(lat1, lng1, lat2, lng2) {
+        function calcHeadingDeg(lat1, lng1, lat2, lng2) {
           var y = Math.sin(toRad(lng2 - lng1)) * Math.cos(toRad(lat2));
           var x = Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
             Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(toRad(lng2 - lng1));
-          return bearingToText((toDeg(Math.atan2(y, x)) + 360) % 360);
+          return (toDeg(Math.atan2(y, x)) + 360) % 360;
+        }
+
+        function calcBearingText(lat1, lng1, lat2, lng2) {
+          return bearingToText(calcHeadingDeg(lat1, lng1, lat2, lng2));
+        }
+
+        function createRedCarIcon() {
+          var html =
+            '<div class="car-marker-wrap">' +
+              '<div class="car-arrow-rotator">' +
+                '<svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">' +
+                  '<polygon points="16,3 27,27 16,21 5,27" fill="#ff1744" stroke="#ffffff" stroke-width="2.5" stroke-linejoin="round" />' +
+                '</svg>' +
+              '</div>' +
+            '</div>';
+          return L.divIcon({
+            className: '',
+            html: html,
+            iconSize: [32, 32],
+            iconAnchor: [16, 16]
+          });
+        }
+
+        function applyCarHeading(deg) {
+          if (!marker) return;
+          var normalized = ((deg % 360) + 360) % 360;
+          var rounded = (Math.round(normalized / 3) * 3) % 360;
+          if (lastRenderedHeading === rounded) return;
+          lastRenderedHeading = rounded;
+
+          var el = marker._icon || (marker.getElement ? marker.getElement() : null);
+          if (!el) return;
+          var rotator = el.querySelector ? el.querySelector('.car-arrow-rotator') : null;
+          if (!rotator) return;
+
+          var val = 'rotate(' + rounded + 'deg)';
+          rotator.style.webkitTransform = val;
+          rotator.style.transform = val;
+        }
+
+        function updateCarMarker(pos, headingDeg) {
+          if (!marker) {
+            lastRenderedHeading = null;
+            marker = L.marker(pos, {
+              icon: createRedCarIcon(),
+              interactive: false,
+              zIndexOffset: 500
+            }).addTo(map);
+          } else {
+            marker.setLatLng(pos);
+          }
+          applyCarHeading(headingDeg);
+        }
+
+        function updateBearingLine() {
+          if (!navActive || !currentPos || !destPos) {
+            if (bearingLine) {
+              map.removeLayer(bearingLine);
+              bearingLine = null;
+            }
+            return;
+          }
+          var pts = [currentPos, destPos];
+          if (!bearingLine) {
+            bearingLine = L.polyline(pts, {
+              color: '#ff5252',
+              weight: 2,
+              opacity: 0.85,
+              interactive: false
+            }).addTo(map);
+          } else {
+            bearingLine.setLatLngs(pts);
+          }
         }
 
         function pointToSegmentDistance(pLat, pLng, aLat, aLng, bLat, bLng) {
@@ -1075,6 +1165,7 @@
           activeRouteCoordsFull = fullLatLngs;
           routeLatLngs = fullLatLngs;
           renderActiveRoutePolyline();
+          updateBearingLine();
 
           routeSteps = collectRouteSteps(candidate);
           remainingRouteMeters = (typeof candidate.distance === 'number') ? candidate.distance : null;
@@ -1181,6 +1272,7 @@
           if (!destPos) {
             routeConfirmedLabel = ROUTE_MODE_LABELS[selectedRouteMode] + 'モード';
             refreshHudStatus();
+            updateBearingLine();
             return;
           }
 
@@ -1188,6 +1280,7 @@
           followMode = true;
           autoZoomActive = false;
           savedZoomBeforeTurn = null;
+          updateBearingLine();
 
           if (currentPos) {
             map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
@@ -1208,6 +1301,7 @@
           navActive = false;
           pendingRouteAfterGps = false;
           clearActiveRouteLine();
+          updateBearingLine();
           activeRouteCoordsFull = [];
           routeLatLngs = [];
           routeSteps = [];
@@ -1259,6 +1353,7 @@
           spokenStepMap = {};
           routeConfirmedLabel = '';
           clearActiveRouteLine();
+          updateBearingLine();
           if (!destMarker) {
             destMarker = L.circleMarker(destPos, { radius: 9, color: '#fff', weight: 3, fillColor: '#e53935', fillOpacity: 1 }).addTo(map);
           } else {
@@ -1270,6 +1365,7 @@
           } else {
             navActive = false;
             followMode = false;
+            updateBearingLine();
             var viewZoom = getDestinationZoom(lat, lng);
             map.setView(destPos, viewZoom, { animate: false });
             if (currentPos && calcDistance(currentPos[0], currentPos[1], lat, lng) >= LONG_DISTANCE_THRESHOLD_METERS) {
@@ -1411,14 +1507,19 @@
           var c = pos.coords;
           var acc = Math.round(c.accuracy || 0);
           var hadPos = !!currentPos;
+          var prevPos = currentPos;
           currentPos = [c.latitude, c.longitude];
           currentSpeedKmh = (typeof c.speed === 'number' && !isNaN(c.speed) && c.speed >= 0) ? (c.speed * 3.6) : null;
 
-          if (!marker) {
-            marker = L.circleMarker(currentPos, { radius: 8, color: '#fff', weight: 3, fillColor: '#1976d2', fillOpacity: 1 }).addTo(map);
-          } else {
-            marker.setLatLng(currentPos);
+          if (typeof c.heading === 'number' && !isNaN(c.heading) && (currentSpeedKmh === null || currentSpeedKmh >= 2)) {
+            currentHeadingDeg = ((c.heading % 360) + 360) % 360;
+          } else if (prevPos && calcDistance(prevPos[0], prevPos[1], currentPos[0], currentPos[1]) >= 5) {
+            currentHeadingDeg = calcHeadingDeg(prevPos[0], prevPos[1], currentPos[0], currentPos[1]);
           }
+
+          updateCarMarker(currentPos, currentHeadingDeg);
+          updateBearingLine();
+
           if (followMode && !autoZoomActive) {
             map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
           }
@@ -1504,6 +1605,7 @@
           updateViaButtonState();
           destPos = null;
           destLabel = '';
+          lastRenderedHeading = null;
           routeCandidates = { normal: null, straight: null, distance: null };
           lastRouteError = '';
           activeRouteCoordsFull = [];
@@ -1513,6 +1615,7 @@
           spokenStepMap = {};
           offRouteCount = 0;
           clearActiveRouteLine();
+          updateBearingLine();
           if (destMarker) { map.removeLayer(destMarker); destMarker = null; }
           searchInput.value = '';
           turnArrowEl.textContent = '・';
