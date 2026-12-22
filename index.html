@@ -331,6 +331,9 @@
       -webkit-flex-shrink: 0;
       flex-shrink: 0;
       width: 100%;
+      height: 100%;
+      -webkit-align-items: center;
+      align-items: center;
     }
     button {
       -webkit-flex: 1 1 0;
@@ -357,6 +360,53 @@
     button.clear-btn { background: #b71c1c; }
     button.route-btn { background: #5e35b1; }
     button.route-btn.open { background: #4527a0; box-shadow: inset 0 0 0 2px #80d8ff; }
+
+    /* スマホ横向き時：ボタンパネルを地図の右側へ縦並びで配置 */
+    @media screen and (orientation: landscape) and (max-height: 540px) {
+      #topBar {
+        right: 84px;
+      }
+      #map {
+        bottom: 0;
+        right: 84px;
+      }
+      #searchCandidates {
+        right: 92px;
+      }
+      #searchPopup, #routePopup {
+        bottom: 10px;
+        right: 94px;
+      }
+      #panel {
+        top: 0;
+        right: 0;
+        bottom: 0;
+        left: auto;
+        width: 84px;
+        height: auto;
+        border-top: none;
+        border-left: 1px solid #333;
+        padding: 8px 6px;
+      }
+      .btn-group {
+        -webkit-flex-direction: column;
+        flex-direction: column;
+        height: 100%;
+        width: 100%;
+      }
+      #panel button {
+        -webkit-flex: 1 1 0;
+        flex: 1 1 0;
+        width: 100%;
+        height: auto;
+        min-height: 0;
+        margin-left: 0;
+        margin-top: 5px;
+      }
+      #panel button:first-child {
+        margin-top: 0;
+      }
+    }
   </style>
 </head>
 <body>
@@ -416,9 +466,6 @@
 
   <script>
     (function () {
-      // =========================================================
-      // 外部サービス参照先（レガシー端末向けに Leaflet 1.7.1 系のみ）
-      // =========================================================
       var SERVICE_CONFIG = {
         leafletCandidates: [
           {
@@ -501,6 +548,14 @@
           zoomAnimation: false,
           markerZoomAnimation: false
         }).setView([34.666, 135.151], 14);
+
+        function refreshMapSizeLater() {
+          setTimeout(function () {
+            try { map.invalidateSize(false); } catch (e) {}
+          }, 150);
+        }
+        window.addEventListener('resize', refreshMapSizeLater);
+        window.addEventListener('orientationchange', refreshMapSizeLater);
 
         var tileUrls = SERVICE_CONFIG.tileUrls;
         var tileIdx = 0;
@@ -1343,7 +1398,6 @@
           if (!routeCandidates.normal && !routeCandidates.straight && !routeCandidates.distance && !routeCandidates.wide) {
             var reason = lastRouteError || '取得不可';
             lastRouteFailTime = new Date().getTime();
-            // 失敗時はクールダウンを解除して再試行しやすくする
             lastRouteFetchTime = 0;
             routeConfirmedLabel = '';
             guideTextEl.textContent = 'ルート取得不可（' + reason + '）';
