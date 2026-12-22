@@ -103,10 +103,11 @@
       -webkit-flex: 1 1 0;
       flex: 1 1 0;
       height: 44px;
-      margin-left: 6px;
+      margin-left: 5px;
+      padding: 0 2px;
       background: #263238;
       border: 1px solid #607d8b;
-      font-size: 13px;
+      font-size: 12px;
     }
     .route-choice-btn:first-child { margin-left: 0; }
     .route-choice-btn.active {
@@ -115,13 +116,14 @@
       color: #ffffff;
       box-shadow: inset 0 0 0 1px #80d8ff;
     }
+    #routeCloseRow {
+      margin-top: 6px;
+    }
     #routeCloseBtn {
-      min-width: 58px;
-      height: 44px;
-      margin-left: 6px;
+      width: 100%;
+      height: 40px;
+      margin-left: 0;
       background: #455a64;
-      -webkit-flex: 0 0 auto;
-      flex: 0 0 auto;
     }
     #searchRow {
       display: -webkit-flex;
@@ -395,6 +397,9 @@
       <button id="routeNormalBtn" class="route-choice-btn active" type="button" data-mode="normal">通常</button>
       <button id="routeStraightBtn" class="route-choice-btn" type="button" data-mode="straight">直進優先</button>
       <button id="routeDistanceBtn" class="route-choice-btn" type="button" data-mode="distance">距離優先</button>
+      <button id="routeWideBtn" class="route-choice-btn" type="button" data-mode="wide">広路優先</button>
+    </div>
+    <div id="routeCloseRow">
       <button id="routeCloseBtn" type="button">閉じる</button>
     </div>
   </div>
@@ -482,10 +487,15 @@
         var TURN_APPROACH_HIGH_METERS = 500;
         var TURN_PASSED_METERS = 35;
 
+        var DEAD_RECKON_DELAY_MS = 4000;
+        var DEAD_RECKON_MAX_MS = 60000;
+        var DEAD_RECKON_TICK_MS = 1000;
+
         var ROUTE_MODE_LABELS = {
           normal: '通常',
           straight: '直進優先',
-          distance: '距離優先'
+          distance: '距離優先',
+          wide: '広路優先'
         };
 
         var map = L.map('map', {
@@ -537,7 +547,7 @@
         var destPos = null;
         var destLabel = '';
 
-        var routeCandidates = { normal: null, straight: null, distance: null };
+        var routeCandidates = { normal: null, straight: null, distance: null, wide: null };
         var lastRouteError = '';
         var selectedRouteMode = 'normal';
         var activeRouteMode = 'normal';
@@ -552,6 +562,11 @@
         var routeConfirmedLabel = '';
         var gpsAccuracyText = 'GPS未取得';
         var offRouteCount = 0;
+
+        var lastFixTimeMs = 0;
+        var deadReckonTimer = null;
+        var deadReckonStartedMs = 0;
+        var isDeadReckoning = false;
 
         var searchCandidateItems = [];
         var selectedCandidateIndex = -1;
@@ -646,6 +661,7 @@
             routeBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
             if (selectedRouteMode === 'straight') routeBtn.textContent = '直進';
             else if (selectedRouteMode === 'distance') routeBtn.textContent = '距離';
+            else if (selectedRouteMode === 'wide') routeBtn.textContent = '広路';
             else routeBtn.textContent = 'ルート';
           }
           for (var i = 0; i < routeChoiceBtns.length; i++) {
@@ -884,6 +900,98 @@
           }
         }
 
+        function stopDeadReckoning() {
+          if (deadReckonTimer) {
+            clearInterval(deadReckonTimer);
+            deadReckonTimer = null;
+          }
+          deadReckonStartedMs = 0;
+          isDeadReckoning = false;
+        }
+
+        function findNearestRouteIndex(lat, lng) {
+          if (!routeLatLngs || !routeLatLngs.length) return -1;
+          var bestIdx = 0;
+          var bestDist = 999999999;
+          for (var i = 0; i < routeLatLngs.length; i++) {
+            var d = calcDistance(lat, lng, routeLatLngs[i][0], routeLatLngs[i][1]);
+            if (d < bestDist) {
+              bestDist = d;
+              bestIdx = i;
+            }
+          }
+          return bestIdx;
+        }
+
+        function stepDeadReckoning() {
+          if (!navActive || !currentPos || !routeLatLngs || routeLatLngs.length < 2) {
+            stopDeadReckoning();
+            return;
+          }
+          var now = new Date().getTime();
+          if (now - lastFixTimeMs < DEAD_RECKON_DELAY_MS) return;
+
+          if (!deadReckonStartedMs) deadReckonStartedMs = now;
+          if (now - deadReckonStartedMs > DEAD_RECKON_MAX_MS) {
+            stopDeadReckoning();
+            gpsAccuracyText = 'トンネル推測終了';
+            refreshHudStatus();
+            return;
+          }
+
+          var speedKmh = (typeof currentSpeedKmh === 'number' && currentSpeedKmh >= 5) ? currentSpeedKmh : 40;
+          var advanceMeters = (speedKmh / 3.6) * (DEAD_RECKON_TICK_MS / 1000);
+
+          var idx = findNearestRouteIndex(currentPos[0], currentPos[1]);
+          var moved = 0;
+          var nextPos = [currentPos[0], currentPos[1]];
+          var prevHeading = currentHeadingDeg;
+
+          while (idx < routeLatLngs.length - 1 && moved < advanceMeters) {
+            var a = routeLatLngs[idx];
+            var b = routeLatLngs[idx + 1];
+            var segLen = calcDistance(a[0], a[1], b[0], b[1]);
+            if (segLen <= 0.1) {
+              idx += 1;
+              continue;
+            }
+            var rem = advanceMeters - moved;
+            if (moved + segLen >= advanceMeters) {
+              var ratio = rem / segLen;
+              nextPos = [
+                a[0] + (b[0] - a[0]) * ratio,
+                a[1] + (b[1] - a[1]) * ratio
+              ];
+              currentHeadingDeg = calcHeadingDeg(a[0], a[1], b[0], b[1]);
+              moved = advanceMeters;
+              break;
+            } else {
+              moved += segLen;
+              nextPos = [b[0], b[1]];
+              currentHeadingDeg = calcHeadingDeg(a[0], a[1], b[0], b[1]);
+              idx += 1;
+            }
+          }
+
+          currentPos = nextPos;
+          isDeadReckoning = true;
+          updateCarMarker(currentPos, currentHeadingDeg);
+          updateBearingLine();
+          if (followMode && !autoZoomActive) {
+            map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
+          }
+
+          var sec = Math.round((now - deadReckonStartedMs) / 1000);
+          gpsAccuracyText = 'トンネル推測 ' + sec + 's';
+          if (!isFetchingRoute) refreshHudStatus();
+          if (currentHeadingDeg !== prevHeading) checkGuidance();
+        }
+
+        function startDeadReckoningWatch() {
+          if (deadReckonTimer) return;
+          deadReckonTimer = setInterval(stepDeadReckoning, DEAD_RECKON_TICK_MS);
+        }
+
         function pointToSegmentDistance(pLat, pLng, aLat, aLng, bLat, bLng) {
           var scale = Math.cos(toRad(pLat));
           var mPerDeg = 111320;
@@ -967,6 +1075,7 @@
           var color = '#40c4ff';
           if (activeRouteMode === 'straight') color = '#00e676';
           else if (activeRouteMode === 'distance') color = '#ffd54f';
+          else if (activeRouteMode === 'wide') color = '#ff80ab';
           activeRouteLine = L.polyline(displayCoords, {
             color: color,
             weight: zoom >= 15 ? 6 : 4,
@@ -1155,8 +1264,49 @@
           return best;
         }
 
+        function scoreRoadWidthApprox(route) {
+          var score = 0;
+          var legs = (route && route.legs) || [];
+          var wideKeywords = ['国道', 'バイパス', '産業道路', '環状', '幹線', 'route ', 'highway'];
+          for (var i = 0; i < legs.length; i++) {
+            var steps = legs[i].steps || [];
+            for (var j = 0; j < steps.length; j++) {
+              var st = steps[j];
+              var name = String(st.name || '').toLowerCase();
+              var dist = st.distance || 0;
+              var dur = st.duration || 0;
+              var avgKmh = dur > 0 ? (dist / dur) * 3.6 : 0;
+
+              for (var k = 0; k < wideKeywords.length; k++) {
+                if (name.indexOf(wideKeywords[k]) !== -1) {
+                  score += 5;
+                  break;
+                }
+              }
+              if (dist >= 800 && avgKmh >= 35) score += 2;
+              if (dist < 120) score -= 1;
+            }
+          }
+          score -= countRouteTurns(route) * 2;
+          return score;
+        }
+
+        function pickWidestRoute(routes) {
+          if (!routes || !routes.length) return null;
+          var best = routes[0];
+          var bestScore = scoreRoadWidthApprox(routes[0]);
+          for (var i = 1; i < routes.length; i++) {
+            var s = scoreRoadWidthApprox(routes[i]);
+            if (s > bestScore) {
+              bestScore = s;
+              best = routes[i];
+            }
+          }
+          return best;
+        }
+
         function applySelectedRoute(mode, announce) {
-          var candidate = routeCandidates[mode] || routeCandidates.normal || routeCandidates.straight || routeCandidates.distance;
+          var candidate = routeCandidates[mode] || routeCandidates.normal || routeCandidates.straight || routeCandidates.distance || routeCandidates.wide;
           if (!candidate) return;
           var effectiveMode = routeCandidates[mode] ? mode : 'normal';
           activeRouteMode = effectiveMode;
@@ -1192,7 +1342,7 @@
         function finalizeRouteChoices(isReroute) {
           isFetchingRoute = false;
 
-          if (!routeCandidates.normal && !routeCandidates.straight && !routeCandidates.distance) {
+          if (!routeCandidates.normal && !routeCandidates.straight && !routeCandidates.distance && !routeCandidates.wide) {
             var reason = lastRouteError || '取得不可';
             routeConfirmedLabel = '';
             guideTextEl.textContent = 'ルート取得不可（' + reason + '）';
@@ -1224,7 +1374,7 @@
           isFetchingRoute = true;
           pendingRouteAfterGps = false;
 
-          routeCandidates = { normal: null, straight: null, distance: null };
+          routeCandidates = { normal: null, straight: null, distance: null, wide: null };
           lastRouteError = '';
           setStatus((ROUTE_MODE_LABELS[selectedRouteMode] || '通常') + 'ルート検索中...');
 
@@ -1244,6 +1394,7 @@
             routeCandidates.normal = routes[0];
             routeCandidates.straight = pickStraightestRoute(routes) || routes[0];
             routeCandidates.distance = pickShortestRoute(routes) || routes[0];
+            routeCandidates.wide = pickWidestRoute(routes) || routes[0];
             finalizeRouteChoices(isReroute);
           }, function (reason) {
             lastRouteError = reason || '取得不可';
@@ -1265,7 +1416,7 @@
         function startNavigationWithMode(mode, announce) {
           closeSearchPopup();
           hideSearchCandidates();
-          if (mode !== 'straight' && mode !== 'distance') mode = 'normal';
+          if (mode !== 'straight' && mode !== 'distance' && mode !== 'wide') mode = 'normal';
           selectedRouteMode = mode;
           updateRouteButtonState();
 
@@ -1298,6 +1449,8 @@
         }
 
         function focusCurrentPositionOnce() {
+          stopDeadReckoning();
+          lastFixTimeMs = 0;
           navActive = false;
           pendingRouteAfterGps = false;
           clearActiveRouteLine();
@@ -1344,7 +1497,7 @@
           offRouteCount = 0;
           autoZoomActive = false;
           savedZoomBeforeTurn = null;
-          routeCandidates = { normal: null, straight: null, distance: null };
+          routeCandidates = { normal: null, straight: null, distance: null, wide: null };
           lastRouteError = '';
           activeRouteCoordsFull = [];
           routeLatLngs = [];
@@ -1436,7 +1589,7 @@
         }
 
         function checkOffRoute(acc) {
-          if (!navActive || !currentPos || !destPos || routeLatLngs.length < 2 || acc > 50) return;
+          if (!navActive || isDeadReckoning || !currentPos || !destPos || routeLatLngs.length < 2 || acc > 50) return;
           var dist = calcDistanceToRoute(currentPos[0], currentPos[1]);
           if (dist > OFF_ROUTE_METERS) {
             offRouteCount += 1;
@@ -1508,6 +1661,10 @@
           var acc = Math.round(c.accuracy || 0);
           var hadPos = !!currentPos;
           var prevPos = currentPos;
+          lastFixTimeMs = new Date().getTime();
+          stopDeadReckoning();
+          offRouteCount = 0;
+
           currentPos = [c.latitude, c.longitude];
           currentSpeedKmh = (typeof c.speed === 'number' && !isNaN(c.speed) && c.speed >= 0) ? (c.speed * 3.6) : null;
 
@@ -1539,6 +1696,10 @@
             checkOffRoute(acc);
           }
           checkGuidance();
+
+          if (navActive && routeLatLngs && routeLatLngs.length >= 2) {
+            startDeadReckoningWatch();
+          }
         }
 
         function attachWatch(highAccuracy) {
@@ -1548,6 +1709,9 @@
             gpsAccuracyText = code === 1 ? '位置情報未許可' : (code === 3 ? '測位タイムアウト' : '測位エラー');
             refreshHudStatus();
             updateLocButtonState();
+            if (navActive && routeLatLngs && routeLatLngs.length >= 2 && lastFixTimeMs > 0) {
+              startDeadReckoningWatch();
+            }
             if (code !== 1 && !lowAccuracyFallbackUsed && !gpsRetryTimer) {
               lowAccuracyFallbackUsed = true;
               gpsRetryTimer = setTimeout(function () {
@@ -1591,6 +1755,8 @@
         }
 
         function clearDestination() {
+          stopDeadReckoning();
+          lastFixTimeMs = 0;
           closeSearchPopup();
           closeRoutePopup();
           hideSearchCandidates();
@@ -1606,7 +1772,7 @@
           destPos = null;
           destLabel = '';
           lastRenderedHeading = null;
-          routeCandidates = { normal: null, straight: null, distance: null };
+          routeCandidates = { normal: null, straight: null, distance: null, wide: null };
           lastRouteError = '';
           activeRouteCoordsFull = [];
           routeLatLngs = [];
