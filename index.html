@@ -504,6 +504,7 @@
         var LONG_DISTANCE_THRESHOLD_METERS = 100000;
         var LONG_DISTANCE_VIEW_METERS = 10000;
         var MAX_AUTO_BYPASS_ATTEMPTS = 6;
+        var HIGHWAY_THRESHOLD_METERS = 500;
 
         var TURN_APPROACH_LOW_METERS = 250;
         var TURN_APPROACH_HIGH_METERS = 500;
@@ -577,6 +578,10 @@
         var autoBypassQueue = [];
         var autoBypassAttemptCount = 0;
         var autoBypassActive = false;
+        var initialBestRoute = null;
+        var bestAutoBypassRoute = null;
+        var bestAutoBypassVias = [];
+        var bestHighwayMeters = null;
         var pendingTapPos = null;
         var destPos = null;
         var destLabel = '';
@@ -666,6 +671,10 @@
           autoBypassQueue = [];
           autoBypassAttemptCount = 0;
           autoBypassActive = false;
+          initialBestRoute = null;
+          bestAutoBypassRoute = null;
+          bestAutoBypassVias = [];
+          bestHighwayMeters = null;
         }
 
         function escapeHtml(str) {
@@ -1281,24 +1290,34 @@
           return turns;
         }
 
-        function isHighwayOrTollRoute(route) {
+        function getHighwayMeters(route) {
+          if (!route) return 0;
           var legs = (route && route.legs) || [];
-          var highwayWords = [
-            '高速', '自動車道', '有料', 'motorway', 'trunk', 'toll',
-            'ランプ', 'ramp', '阪神高速', '名神', '中国道', '山陽道',
-            '第二神明', '京滋', '首都高', 'jct'
+          var strictWords = [
+            '高速', '自動車道', '有料', 'motorway', 'toll',
+            '阪神高速', '名神', '中国道', '山陽道', '第二神明', '首都高'
           ];
+          var meters = 0;
           for (var i = 0; i < legs.length; i++) {
             var steps = legs[i].steps || [];
             for (var j = 0; j < steps.length; j++) {
               var st = steps[j];
               var text = (String(st.name || '') + ' ' + String(st.ref || '')).toLowerCase();
-              for (var k = 0; k < highwayWords.length; k++) {
-                if (text.indexOf(highwayWords[k]) !== -1) return true;
+              var hit = false;
+              for (var k = 0; k < strictWords.length; k++) {
+                if (text.indexOf(strictWords[k]) !== -1) {
+                  hit = true;
+                  break;
+                }
               }
+              if (hit) meters += (typeof st.distance === 'number' ? st.distance : 0);
             }
           }
-          return false;
+          return meters;
+        }
+
+        function isHighwayOrTollRoute(route) {
+          return getHighwayMeters(route) >= HIGHWAY_THRESHOLD_METERS;
         }
 
         function filterNonHighwayRoutes(routes) {
@@ -1449,10 +1468,10 @@
           routeCandidates.distance = pickShortestRoute(pool) || routes[0] || null;
           routeCandidates.wide = pickWidestRoute(pool) || routes[0] || null;
 
-          routeWarnings.normal = fallbackUsed || (routeCandidates.normal ? isHighwayOrTollRoute(routeCandidates.normal) : false);
-          routeWarnings.straight = fallbackUsed || (routeCandidates.straight ? isHighwayOrTollRoute(routeCandidates.straight) : false);
-          routeWarnings.distance = fallbackUsed || (routeCandidates.distance ? isHighwayOrTollRoute(routeCandidates.distance) : false);
-          routeWarnings.wide = fallbackUsed || (routeCandidates.wide ? isHighwayOrTollRoute(routeCandidates.wide) : false);
+          routeWarnings.normal = routeCandidates.normal ? isHighwayOrTollRoute(routeCandidates.normal) : fallbackUsed;
+          routeWarnings.straight = routeCandidates.straight ? isHighwayOrTollRoute(routeCandidates.straight) : fallbackUsed;
+          routeWarnings.distance = routeCandidates.distance ? isHighwayOrTollRoute(routeCandidates.distance) : fallbackUsed;
+          routeWarnings.wide = routeCandidates.wide ? isHighwayOrTollRoute(routeCandidates.wide) : fallbackUsed;
         }
 
         function applySelectedRoute(mode, announce) {
@@ -1480,7 +1499,8 @@
 
           var modeLabel = ROUTE_MODE_LABELS[effectiveMode] || '通常';
           var turns = Math.round(countRouteTurns(candidate));
-          var warn = routeWarnings[effectiveMode] || isHighwayOrTollRoute(candidate);
+          var warn = isHighwayOrTollRoute(candidate);
+          routeWarnings[effectiveMode] = warn;
           var tag = (effectiveMode === 'normal' && !warn)
             ? (autoBypassActive ? '自動下道' : '下道優先')
             : (warn ? '高速/有料含' : modeLabel);
@@ -1496,9 +1516,40 @@
           }
         }
 
+        function isImprovedBypassRoute(candidate, baselineMeters) {
+          if (!candidate) return false;
+          var meters = getHighwayMeters(candidate);
+          if (meters < HIGHWAY_THRESHOLD_METERS) return true;
+          if (typeof baselineMeters === 'number' && baselineMeters > 0) {
+            return meters < baselineMeters * 0.5;
+          }
+          return false;
+        }
+
         function finalizeRouteChoices(isReroute) {
-          var allHighway = cachedRoutes.length > 0 && filterNonHighwayRoutes(cachedRoutes).length === 0;
-          if (allHighway && selectedRouteMode === 'normal' && viaPoints.length === 0) {
+          var currentNormal = routeCandidates.normal;
+          var currentMeters = currentNormal ? getHighwayMeters(currentNormal) : null;
+
+          if (!isReroute) {
+            initialBestRoute = currentNormal;
+            bestHighwayMeters = currentMeters;
+            bestAutoBypassRoute = null;
+            bestAutoBypassVias = [];
+          } else if (autoBypassActive && currentNormal) {
+            if (isImprovedBypassRoute(currentNormal, bestHighwayMeters)) {
+              if (bestHighwayMeters === null || (typeof currentMeters === 'number' && currentMeters < bestHighwayMeters)) {
+                bestHighwayMeters = currentMeters;
+                bestAutoBypassRoute = currentNormal;
+                bestAutoBypassVias = autoViaPoints.slice();
+              }
+            } else {
+              // 改善しなかった場合は直前の最善ルートへ戻してループを止める
+              autoBypassQueue = [];
+            }
+          }
+
+          var needsBypass = currentNormal ? isHighwayOrTollRoute(currentNormal) : false;
+          if (needsBypass && selectedRouteMode === 'normal' && viaPoints.length === 0) {
             if (!autoBypassQueue.length && autoBypassAttemptCount === 0) {
               autoBypassQueue = buildAutoBypassCandidates();
             }
@@ -1515,6 +1566,17 @@
           }
 
           isFetchingRoute = false;
+
+          if (autoBypassActive && bestAutoBypassRoute) {
+            autoViaPoints = bestAutoBypassVias.slice();
+            cachedRoutes = [bestAutoBypassRoute];
+            buildRouteCandidatesFromCache(cachedRoutes);
+          } else if (autoBypassActive && initialBestRoute) {
+            autoViaPoints = [];
+            autoBypassActive = false;
+            cachedRoutes = [initialBestRoute];
+            buildRouteCandidatesFromCache(cachedRoutes);
+          }
 
           if (!routeCandidates.normal && !routeCandidates.straight && !routeCandidates.distance && !routeCandidates.wide) {
             var reason = lastRouteError || '取得不可';
@@ -2082,8 +2144,3 @@
   </script>
 </body>
 </html>
-```[cite: 1]
-
-### 動作確認の目安
-* **通常モードで自動回避が効いたとき**：`#status` に `自動経由` や `自動下道` が表示され、一般道側へ線が引かれます[cite: 1]。
-* **回避できなかったとき**：最大6回の再検索後に元の候補へ戻り、`高速/有料含` と表示されます[cite: 1]。その場合は地図をタップして手動の「経由」ボタンで一般道側の地点を追加してみてください[cite: 1]。
