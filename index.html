@@ -419,7 +419,7 @@
   </div>
 
   <div id="routePopup" aria-label="ルート優先度選択">
-    <div id="routeTitle">ルート候補を選択（OSRM取得候補から比較・通常は25km/h以下優先）</div>
+    <div id="routeTitle">ルート候補を選択（高速/有料・70超除外・通常は25km/h以下優先）</div>
     <div id="routeChoiceRow">
       <button id="routeNormalBtn" class="route-choice-btn active" type="button" data-mode="normal">通常</button>
       <button id="routeStraightBtn" class="route-choice-btn" type="button" data-mode="straight">直進優先</button>
@@ -504,6 +504,8 @@
         var LONG_DISTANCE_THRESHOLD_METERS = 100000;
         var LONG_DISTANCE_VIEW_METERS = 10000;
         var LOCAL_SPEED_THRESHOLD_KMH = 25;
+        var MAX_ALLOWED_STEP_KMH = 70;
+        var MAX_ALLOWED_AVG_KMH = 65;
 
         var TURN_APPROACH_LOW_METERS = 250;
         var TURN_APPROACH_HIGH_METERS = 500;
@@ -577,7 +579,9 @@
         var destPos = null;
         var destLabel = '';
 
+        var cachedRoutes = [];
         var routeCandidates = { normal: null, straight: null, distance: null, wide: null };
+        var routeWarnings = { normal: false, straight: false, distance: false, wide: false };
         var lastRouteError = '';
         var selectedRouteMode = 'normal';
         var activeRouteMode = 'normal';
@@ -1289,11 +1293,54 @@
           return underDist / totalDist;
         }
 
+        function hasHighwayOrToll(route) {
+          var legs = (route && route.legs) || [];
+          var badWords = [
+            '高速', '自動車道', '有料', 'motorway', 'trunk', 'toll',
+            'ランプ', 'ramp', '阪神高速', '名神', '中国道', '山陽道',
+            '第二神明', '京滋', '首都高', 'jct'
+          ];
+          var totalDist = route && route.distance ? route.distance : 0;
+          var totalDur = route && route.duration ? route.duration : 0;
+          if (totalDist >= 3000 && totalDur > 0 && (totalDist / totalDur) * 3.6 >= MAX_ALLOWED_AVG_KMH) {
+            return true;
+          }
+          for (var i = 0; i < legs.length; i++) {
+            var steps = legs[i].steps || [];
+            for (var j = 0; j < steps.length; j++) {
+              var st = steps[j];
+              var name = String(st.name || '').toLowerCase();
+              var ref = String(st.ref || '').toLowerCase();
+              var text = name + ' ' + ref;
+              for (var k = 0; k < badWords.length; k++) {
+                if (text.indexOf(badWords[k]) !== -1) return true;
+              }
+              var dist = st.distance || 0;
+              var dur = st.duration || 0;
+              if (dist >= 1000 && dur > 0 && (dist / dur) * 3.6 >= MAX_ALLOWED_STEP_KMH) {
+                return true;
+              }
+            }
+          }
+          return false;
+        }
+
+        function filterSafeRoutes(routes) {
+          var safe = [];
+          for (var i = 0; i < routes.length; i++) {
+            if (!hasHighwayOrToll(routes[i])) safe.push(routes[i]);
+          }
+          return safe;
+        }
+
         function scoreLocalUnder25(route) {
           var ratio = calcUnder25Ratio(route);
           var score = ratio * 100;
           var legs = (route && route.legs) || [];
           var hwKeywords = ['高速', '自動車道', '有料', 'バイパス', 'motorway', 'expressway', 'toll'];
+          if (hasHighwayOrToll(route)) {
+            score -= 100000;
+          }
           for (var i = 0; i < legs.length; i++) {
             var steps = legs[i].steps || [];
             for (var j = 0; j < steps.length; j++) {
@@ -1304,12 +1351,14 @@
               var avgKmh = dur > 0 ? (dist / dur) * 3.6 : 0;
               for (var k = 0; k < hwKeywords.length; k++) {
                 if (name.indexOf(hwKeywords[k]) !== -1) {
-                  score -= 20;
+                  score -= 5000;
                   break;
                 }
               }
-              if (avgKmh > LOCAL_SPEED_THRESHOLD_KMH && dist >= 500) {
-                score -= ((avgKmh - LOCAL_SPEED_THRESHOLD_KMH) * 0.4);
+              if (avgKmh > MAX_ALLOWED_STEP_KMH && dist >= 500) {
+                score -= 2000;
+              } else if (avgKmh > LOCAL_SPEED_THRESHOLD_KMH && dist >= 500) {
+                score -= ((avgKmh - LOCAL_SPEED_THRESHOLD_KMH) * 0.6);
               }
             }
           }
@@ -1400,7 +1449,26 @@
           return best;
         }
 
+        function buildRouteCandidatesFromCache(routes) {
+          var safeRoutes = filterSafeRoutes(routes);
+          var pool = safeRoutes.length ? safeRoutes : routes;
+          var fallbackUsed = (safeRoutes.length === 0 && routes.length > 0);
+
+          routeCandidates.normal = pickLocalUnder25Route(pool) || routes[0] || null;
+          routeCandidates.straight = pickStraightestRoute(pool) || routes[0] || null;
+          routeCandidates.distance = pickShortestRoute(pool) || routes[0] || null;
+          routeCandidates.wide = pickWidestRoute(pool) || routes[0] || null;
+
+          routeWarnings.normal = fallbackUsed || (routeCandidates.normal ? hasHighwayOrToll(routeCandidates.normal) : false);
+          routeWarnings.straight = fallbackUsed || (routeCandidates.straight ? hasHighwayOrToll(routeCandidates.straight) : false);
+          routeWarnings.distance = fallbackUsed || (routeCandidates.distance ? hasHighwayOrToll(routeCandidates.distance) : false);
+          routeWarnings.wide = fallbackUsed || (routeCandidates.wide ? hasHighwayOrToll(routeCandidates.wide) : false);
+        }
+
         function applySelectedRoute(mode, announce) {
+          if (cachedRoutes.length && !routeCandidates[mode]) {
+            buildRouteCandidatesFromCache(cachedRoutes);
+          }
           var candidate = routeCandidates[mode] || routeCandidates.normal || routeCandidates.straight || routeCandidates.distance || routeCandidates.wide;
           if (!candidate) return;
           var effectiveMode = routeCandidates[mode] ? mode : 'normal';
@@ -1423,10 +1491,12 @@
           var modeLabel = ROUTE_MODE_LABELS[effectiveMode] || '通常';
           var turns = Math.round(countRouteTurns(candidate));
           var underPct = Math.round(calcUnder25Ratio(candidate) * 100);
-          routeConfirmedLabel = modeLabel + '(折' + turns + '/25↓' + underPct + '%)';
+          var warn = routeWarnings[effectiveMode] || hasHighwayOrToll(candidate);
+          routeConfirmedLabel = modeLabel + '(折' + turns + '/25↓' + underPct + '%' + (warn ? '/要確認' : '') + ')';
           refreshHudStatus();
           guideTextEl.textContent =
-            modeLabel + 'ルート（総距離 ' + formatKm(candidate.distance || 0) + ' / 折 ' + turns + '回 / 25↓' + underPct + '%）';
+            modeLabel + 'ルート（総距離 ' + formatKm(candidate.distance || 0) + ' / 折 ' + turns + '回 / 25↓' + underPct + '%）' +
+            (warn ? ' ※高速/有料/70超の可能性' : '');
 
           updateDistanceSummary();
           checkGuidance();
@@ -1477,7 +1547,9 @@
           isFetchingRoute = true;
           pendingRouteAfterGps = false;
 
+          cachedRoutes = [];
           routeCandidates = { normal: null, straight: null, distance: null, wide: null };
+          routeWarnings = { normal: false, straight: false, distance: false, wide: false };
           lastRouteError = '';
           setStatus((ROUTE_MODE_LABELS[selectedRouteMode] || '通常') + 'ルート検索中...');
 
@@ -1495,10 +1567,8 @@
               finalizeRouteChoices(isReroute);
               return;
             }
-            routeCandidates.normal = pickLocalUnder25Route(routes) || routes[0];
-            routeCandidates.straight = pickStraightestRoute(routes) || routes[0];
-            routeCandidates.distance = pickShortestRoute(routes) || routes[0];
-            routeCandidates.wide = pickWidestRoute(routes) || routes[0];
+            cachedRoutes = routes;
+            buildRouteCandidatesFromCache(routes);
             finalizeRouteChoices(isReroute);
           }, function (reason) {
             lastRouteError = reason || '取得不可';
@@ -1540,7 +1610,7 @@
 
           if (currentPos) {
             map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
-            if (routeCandidates[selectedRouteMode]) {
+            if (routeCandidates[selectedRouteMode] || cachedRoutes.length) {
               applySelectedRoute(selectedRouteMode, announce);
             } else {
               fetchRouteChoices(true, false);
@@ -1602,7 +1672,9 @@
           offRouteCount = 0;
           autoZoomActive = false;
           savedZoomBeforeTurn = null;
+          cachedRoutes = [];
           routeCandidates = { normal: null, straight: null, distance: null, wide: null };
+          routeWarnings = { normal: false, straight: false, distance: false, wide: false };
           lastRouteError = '';
           lastRouteFailTime = 0;
           activeRouteCoordsFull = [];
@@ -1878,7 +1950,9 @@
           destPos = null;
           destLabel = '';
           lastRenderedHeading = null;
+          cachedRoutes = [];
           routeCandidates = { normal: null, straight: null, distance: null, wide: null };
+          routeWarnings = { normal: false, straight: false, distance: false, wide: false };
           lastRouteError = '';
           lastRouteFailTime = 0;
           activeRouteCoordsFull = [];
@@ -1990,3 +2064,6 @@
   </script>
 </body>
 </html>
+```[cite: 1]
+
+※OSRM公開サーバーは `alternatives=true` でも最大数本しか返さないため、出発地と目的地の間に高速道路しかない区間では `※高速/有料/70超の可能性` が出ることがあります。その場合は「経由」で一般道側の地点を1つ挟むと回避しやすくなります。
