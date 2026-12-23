@@ -291,7 +291,7 @@
       position: absolute;
       left: 10px;
       bottom: 10px;
-      max-width: 72%;
+      max-width: 62%;
       z-index: 900;
       pointer-events: none;
       background: rgba(15, 23, 30, 0.88);
@@ -317,6 +317,34 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+    #weatherHud {
+      position: absolute;
+      right: 10px;
+      bottom: 10px;
+      z-index: 900;
+      pointer-events: none;
+      background: rgba(15, 23, 30, 0.88);
+      border: 1px solid #455a64;
+      border-radius: 8px;
+      padding: 6px 10px;
+      box-sizing: border-box;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+      display: -webkit-flex;
+      display: flex;
+      -webkit-align-items: center;
+      align-items: center;
+      line-height: 1.2;
+    }
+    #weatherIcon {
+      font-size: 20px;
+      margin-right: 6px;
+    }
+    #weatherText {
+      font-size: 12px;
+      font-weight: bold;
+      color: #eceff1;
+      white-space: nowrap;
     }
     #compass {
       position: absolute;
@@ -450,6 +478,10 @@
       <div id="distSummary">直線 -- km / 残 -- km</div>
       <div id="status">待機中</div>
     </div>
+    <div id="weatherHud" aria-label="現在地の天気">
+      <span id="weatherIcon">・</span>
+      <span id="weatherText">--℃</span>
+    </div>
     <div id="compass" aria-label="方位 北">
       <span id="compassNeedle">▲</span>
       <span id="compassLabel">N</span>
@@ -512,7 +544,8 @@
         tileAttribution: '地理院タイル',
         addressSearchUrl: 'https://msearch.gsi.go.jp/address-search/AddressSearch?q={q}',
         routeUrlTemplate: 'https://router.project-osrm.org/route/v1/driving/{coords}?overview=full&geometries=geojson&steps=true&alternatives={alternatives}',
-        routeFallbackUrlTemplate: 'https://router.project-osrm.org/route/v1/driving/{coords}?overview=simplified&geometries=geojson&steps=true&alternatives=false'
+        routeFallbackUrlTemplate: 'https://router.project-osrm.org/route/v1/driving/{coords}?overview=simplified&geometries=geojson&steps=true&alternatives=false',
+        weatherUrlTemplate: 'https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lng}&current=temperature_2m,weather_code&timezone=Asia%2FTokyo'
       };
 
       var LEAFLET_CANDIDATES = SERVICE_CONFIG.leafletCandidates;
@@ -580,6 +613,8 @@
         var DEAD_RECKON_DELAY_MS = 4000;
         var DEAD_RECKON_MAX_MS = 60000;
         var DEAD_RECKON_TICK_MS = 1000;
+
+        var WEATHER_INTERVAL_MS = 3600000; // 1時間
 
         var ROUTE_MODE_LABELS = {
           straight: '直進優先',
@@ -667,6 +702,9 @@
         var deadReckonStartedMs = 0;
         var isDeadReckoning = false;
 
+        var lastWeatherFetchMs = 0;
+        var lastWeatherPos = null;
+
         var searchCandidateItems = [];
         var selectedCandidateIndex = -1;
         var memoryHistory = [];
@@ -705,6 +743,8 @@
         var destInfoEl = document.getElementById('destInfo');
         var distSummaryEl = document.getElementById('distSummary');
         var statusEl = document.getElementById('status');
+        var weatherIconEl = document.getElementById('weatherIcon');
+        var weatherTextEl = document.getElementById('weatherText');
         var locBtn = document.getElementById('locBtn');
         var compassNeedleEl = document.getElementById('compassNeedle');
 
@@ -1401,6 +1441,51 @@
           try { xhr.send(); } catch (e) { failOnce('送信エラー', true); }
         }
 
+        function weatherCodeToDisplay(code) {
+          if (code === 0) return { icon: '☀', label: '快晴' };
+          if (code === 1 || code === 2) return { icon: '🌤', label: '晴れ' };
+          if (code === 3) return { icon: '☁', label: '曇り' };
+          if (code === 45 || code === 48) return { icon: '🌫', label: '霧' };
+          if (code >= 51 && code <= 67) return { icon: '☂', label: '雨' };
+          if (code >= 71 && code <= 77) return { icon: '❄', label: '雪' };
+          if (code >= 80 && code <= 82) return { icon: '🌦', label: 'にわか雨' };
+          if (code >= 95) return { icon: '⚡', label: '雷雨' };
+          return { icon: '・', label: '不明' };
+        }
+
+        function updateWeatherIfNeeded(force) {
+          var basePos = currentPos || (map ? [map.getCenter().lat, map.getCenter().lng] : null);
+          if (!basePos || !weatherTextEl || !weatherIconEl) return;
+
+          var now = new Date().getTime();
+          var movedFar = !lastWeatherPos || calcDistance(lastWeatherPos[0], lastWeatherPos[1], basePos[0], basePos[1]) >= 5000;
+          if (!force && lastWeatherFetchMs && (now - lastWeatherFetchMs < WEATHER_INTERVAL_MS) && !movedFar) {
+            return;
+          }
+          lastWeatherFetchMs = now;
+          lastWeatherPos = [basePos[0], basePos[1]];
+
+          var url = SERVICE_CONFIG.weatherUrlTemplate
+            .replace('{lat}', basePos[0].toFixed(3))
+            .replace('{lng}', basePos[1].toFixed(3));
+
+          xhrJsonGet(url, 8000, function (d) {
+            var cur = d && d.current;
+            if (!cur) return;
+            var info = weatherCodeToDisplay(cur.weather_code);
+            var temp = (typeof cur.temperature_2m === 'number') ? Math.round(cur.temperature_2m) + '℃' : '--℃';
+            weatherIconEl.textContent = info.icon;
+            weatherTextEl.textContent = info.label + ' ' + temp;
+          }, function () {
+            if (weatherTextEl.textContent === '--℃') {
+              weatherIconEl.textContent = '×';
+              weatherTextEl.textContent = '取得不可';
+            }
+          }, 0);
+        }
+
+        updateWeatherIfNeeded(true);
+
         function getTurnArrow(step) {
           var m = (step && step.maneuver) || {};
           if (m.type === 'arrive') return '◉';
@@ -1951,6 +2036,7 @@
             refreshHudStatus();
           }
           updateDirectInfo();
+          updateWeatherIfNeeded(false);
 
           if (destPos && (pendingRouteAfterGps || (!hadPos && navActive && !routeLatLngs.length))) {
             fetchRouteChoices(true, false);
