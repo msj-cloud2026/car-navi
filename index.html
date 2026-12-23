@@ -419,7 +419,7 @@
   </div>
 
   <div id="routePopup" aria-label="ルート優先度選択">
-    <div id="routeTitle">ルート候補を選択（OSRM取得候補から比較・通常は34km/h以下優先）</div>
+    <div id="routeTitle">ルート候補を選択（OSRM取得候補から比較・通常は25km/h以下優先）</div>
     <div id="routeChoiceRow">
       <button id="routeNormalBtn" class="route-choice-btn active" type="button" data-mode="normal">通常</button>
       <button id="routeStraightBtn" class="route-choice-btn" type="button" data-mode="straight">直進優先</button>
@@ -503,7 +503,7 @@
         var DEFAULT_PREFECTURE = '兵庫県';
         var LONG_DISTANCE_THRESHOLD_METERS = 100000;
         var LONG_DISTANCE_VIEW_METERS = 10000;
-        var LOCAL_SPEED_THRESHOLD_KMH = 34;
+        var LOCAL_SPEED_THRESHOLD_KMH = 25;
 
         var TURN_APPROACH_LOW_METERS = 250;
         var TURN_APPROACH_HIGH_METERS = 500;
@@ -1267,7 +1267,7 @@
           return turns;
         }
 
-        function calcUnder34Ratio(route) {
+        function calcUnder25Ratio(route) {
           var legs = (route && route.legs) || [];
           var totalDist = 0;
           var underDist = 0;
@@ -1289,8 +1289,8 @@
           return underDist / totalDist;
         }
 
-        function scoreLocalUnder34(route) {
-          var ratio = calcUnder34Ratio(route);
+        function scoreLocalUnder25(route) {
+          var ratio = calcUnder25Ratio(route);
           var score = ratio * 100;
           var legs = (route && route.legs) || [];
           var hwKeywords = ['高速', '自動車道', '有料', 'バイパス', 'motorway', 'expressway', 'toll'];
@@ -1317,12 +1317,12 @@
           return score;
         }
 
-        function pickLocalUnder34Route(routes) {
+        function pickLocalUnder25Route(routes) {
           if (!routes || !routes.length) return null;
           var best = routes[0];
-          var bestScore = scoreLocalUnder34(routes[0]);
+          var bestScore = scoreLocalUnder25(routes[0]);
           for (var i = 1; i < routes.length; i++) {
-            var s = scoreLocalUnder34(routes[i]);
+            var s = scoreLocalUnder25(routes[i]);
             if (s > bestScore) {
               bestScore = s;
               best = routes[i];
@@ -1422,11 +1422,11 @@
 
           var modeLabel = ROUTE_MODE_LABELS[effectiveMode] || '通常';
           var turns = Math.round(countRouteTurns(candidate));
-          var underPct = Math.round(calcUnder34Ratio(candidate) * 100);
-          routeConfirmedLabel = modeLabel + '(折' + turns + '/34↓' + underPct + '%)';
+          var underPct = Math.round(calcUnder25Ratio(candidate) * 100);
+          routeConfirmedLabel = modeLabel + '(折' + turns + '/25↓' + underPct + '%)';
           refreshHudStatus();
           guideTextEl.textContent =
-            modeLabel + 'ルート（総距離 ' + formatKm(candidate.distance || 0) + ' / 折 ' + turns + '回 / 34↓' + underPct + '%）';
+            modeLabel + 'ルート（総距離 ' + formatKm(candidate.distance || 0) + ' / 折 ' + turns + '回 / 25↓' + underPct + '%）';
 
           updateDistanceSummary();
           checkGuidance();
@@ -1495,7 +1495,7 @@
               finalizeRouteChoices(isReroute);
               return;
             }
-            routeCandidates.normal = pickLocalUnder34Route(routes) || routes[0];
+            routeCandidates.normal = pickLocalUnder25Route(routes) || routes[0];
             routeCandidates.straight = pickStraightestRoute(routes) || routes[0];
             routeCandidates.distance = pickShortestRoute(routes) || routes[0];
             routeCandidates.wide = pickWidestRoute(routes) || routes[0];
