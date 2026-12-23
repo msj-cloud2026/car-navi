@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="theme-color" content="#1b2631">
-  <title>軽量車載ナビ（候補選択・経由対応・レガシー互換版）</title>
+  <title>軽量車載ナビ（候補選択・経由対応・自動下道回避・レガシー互換版）</title>
   <link id="leafletCss" rel="stylesheet" href="">
   <style>
     html, body {
@@ -419,7 +419,7 @@
   </div>
 
   <div id="routePopup" aria-label="ルート優先度選択">
-    <div id="routeTitle">ルート候補を選択（通常は高速・有料を避けた下道優先）</div>
+    <div id="routeTitle">ルート候補を選択（通常は高速・有料を自動経由で回避）</div>
     <div id="routeChoiceRow">
       <button id="routeNormalBtn" class="route-choice-btn active" type="button" data-mode="normal">通常</button>
       <button id="routeStraightBtn" class="route-choice-btn" type="button" data-mode="straight">直進優先</button>
@@ -503,6 +503,7 @@
         var DEFAULT_PREFECTURE = '兵庫県';
         var LONG_DISTANCE_THRESHOLD_METERS = 100000;
         var LONG_DISTANCE_VIEW_METERS = 10000;
+        var MAX_AUTO_BYPASS_ATTEMPTS = 6;
 
         var TURN_APPROACH_LOW_METERS = 250;
         var TURN_APPROACH_HIGH_METERS = 500;
@@ -572,6 +573,10 @@
 
         var currentPos = null;
         var viaPoints = [];
+        var autoViaPoints = [];
+        var autoBypassQueue = [];
+        var autoBypassAttemptCount = 0;
+        var autoBypassActive = false;
         var pendingTapPos = null;
         var destPos = null;
         var destLabel = '';
@@ -642,6 +647,7 @@
         function refreshHudStatus() {
           var parts = [];
           if (viaPoints.length) parts.push('経由' + viaPoints.length + '件');
+          if (autoBypassActive && autoViaPoints.length) parts.push('自動経由' + autoViaPoints.length);
           if (routeConfirmedLabel) parts.push(routeConfirmedLabel);
           if (gpsAccuracyText) parts.push(gpsAccuracyText);
           setStatus(parts.length ? parts.join(' / ') : '待機中');
@@ -654,6 +660,13 @@
         function trimText(str) { return (str || '').replace(/^\s+|\s+$/g, ''); }
         function hasPrefecture(text) { return /^(北海道|東京都|大阪府|京都府|.{2,3}県)/.test(text); }
         function formatKm(meters) { return (meters < 0 ? 0 : meters / 1000).toFixed(2) + ' km'; }
+
+        function resetAutoBypassState() {
+          autoViaPoints = [];
+          autoBypassQueue = [];
+          autoBypassAttemptCount = 0;
+          autoBypassActive = false;
+        }
 
         function escapeHtml(str) {
           return String(str || '')
@@ -1392,6 +1405,40 @@
           return best;
         }
 
+        function buildAutoBypassCandidates() {
+          if (!currentPos || !destPos) return [];
+          var lat1 = currentPos[0], lng1 = currentPos[1];
+          var lat2 = destPos[0], lng2 = destPos[1];
+          var distM = calcDistance(lat1, lng1, lat2, lng2);
+          if (distM < 1500) return [];
+
+          var cosLat = Math.cos(toRad((lat1 + lat2) / 2));
+          var dLat = lat2 - lat1;
+          var dLng = (lng2 - lng1) * cosLat;
+          var len = Math.sqrt(dLat * dLat + dLng * dLng) || 1;
+          var perpLat = -dLng / len;
+          var perpLng = dLat / len;
+
+          var offsetsMeters = distM >= 25000 ? [3000, 7000, 14000] : [1500, 3500, 7000];
+          var fractions = [0.5, 0.35, 0.65];
+          var candidates = [];
+
+          for (var o = 0; o < offsetsMeters.length; o++) {
+            var offDeg = offsetsMeters[o] / 111320;
+            var f = fractions[o % fractions.length];
+            var baseLat = lat1 + (lat2 - lat1) * f;
+            var baseLng = lng1 + (lng2 - lng1) * f;
+            var signs = [1, -1];
+            for (var s = 0; s < signs.length; s++) {
+              var sign = signs[s];
+              var cLat = baseLat + perpLat * offDeg * sign;
+              var cLng = baseLng + (perpLng * offDeg * sign) / (cosLat || 1);
+              candidates.push([[cLat, cLng]]);
+            }
+          }
+          return candidates;
+        }
+
         function buildRouteCandidatesFromCache(routes) {
           var nonHighway = filterNonHighwayRoutes(routes);
           var pool = nonHighway.length ? nonHighway : routes;
@@ -1434,7 +1481,9 @@
           var modeLabel = ROUTE_MODE_LABELS[effectiveMode] || '通常';
           var turns = Math.round(countRouteTurns(candidate));
           var warn = routeWarnings[effectiveMode] || isHighwayOrTollRoute(candidate);
-          var tag = (effectiveMode === 'normal' && !warn) ? '下道優先' : (warn ? '高速/有料含' : modeLabel);
+          var tag = (effectiveMode === 'normal' && !warn)
+            ? (autoBypassActive ? '自動下道' : '下道優先')
+            : (warn ? '高速/有料含' : modeLabel);
           routeConfirmedLabel = modeLabel + '(' + tag + '/折' + turns + ')';
           refreshHudStatus();
           guideTextEl.textContent =
@@ -1448,6 +1497,23 @@
         }
 
         function finalizeRouteChoices(isReroute) {
+          var allHighway = cachedRoutes.length > 0 && filterNonHighwayRoutes(cachedRoutes).length === 0;
+          if (allHighway && selectedRouteMode === 'normal' && viaPoints.length === 0) {
+            if (!autoBypassQueue.length && autoBypassAttemptCount === 0) {
+              autoBypassQueue = buildAutoBypassCandidates();
+            }
+            if (autoBypassQueue.length > 0 && autoBypassAttemptCount < MAX_AUTO_BYPASS_ATTEMPTS) {
+              var nextAutoVias = autoBypassQueue.shift();
+              autoBypassAttemptCount += 1;
+              autoViaPoints = nextAutoVias;
+              autoBypassActive = true;
+              setStatus('高速回避の自動経由を探索中 (' + autoBypassAttemptCount + '/' + MAX_AUTO_BYPASS_ATTEMPTS + ')...');
+              isFetchingRoute = false;
+              fetchRouteChoices(true, true);
+              return;
+            }
+          }
+
           isFetchingRoute = false;
 
           if (!routeCandidates.normal && !routeCandidates.straight && !routeCandidates.distance && !routeCandidates.wide) {
@@ -1468,6 +1534,7 @@
         function buildRouteCoordsParam() {
           var pts = [currentPos];
           for (var i = 0; i < viaPoints.length; i++) pts.push(viaPoints[i]);
+          for (var k = 0; k < autoViaPoints.length; k++) pts.push(autoViaPoints[k]);
           pts.push(destPos);
           var segs = [];
           for (var j = 0; j < pts.length; j++) {
@@ -1489,6 +1556,10 @@
           isFetchingRoute = true;
           pendingRouteAfterGps = false;
 
+          if (!isReroute) {
+            resetAutoBypassState();
+          }
+
           cachedRoutes = [];
           routeCandidates = { normal: null, straight: null, distance: null, wide: null };
           routeWarnings = { normal: false, straight: false, distance: false, wide: false };
@@ -1496,12 +1567,13 @@
           setStatus((ROUTE_MODE_LABELS[selectedRouteMode] || '通常') + 'ルート検索中...');
 
           var coordsParam = buildRouteCoordsParam();
-          var altParam = viaPoints.length > 0 ? 'false' : 'true';
+          var altParam = (viaPoints.length > 0 || autoViaPoints.length > 0) ? 'false' : 'true';
           var url = SERVICE_CONFIG.routeUrlTemplate
             .replace('{coords}', coordsParam)
             .replace('{alternatives}', altParam);
 
-          xhrJsonGet(url, 12000, function (d) {
+          var timeoutMs = autoBypassActive ? 8000 : 12000;
+          xhrJsonGet(url, timeoutMs, function (d) {
             var routes = (d && d.routes) ? d.routes : [];
             if (!routes.length) {
               lastRouteError = (d && d.code) ? d.code : 'ルートなし';
@@ -1552,8 +1624,8 @@
 
           if (currentPos) {
             map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
-            if (routeCandidates[selectedRouteMode] || cachedRoutes.length) {
-              applySelectedRoute(selectedRouteMode, announce);
+            if (mode !== 'normal' && (routeCandidates[mode] || cachedRoutes.length)) {
+              applySelectedRoute(mode, announce);
             } else {
               fetchRouteChoices(true, false);
               if (announce) speak(ROUTE_MODE_LABELS[selectedRouteMode] + 'ルートを検索します');
@@ -1570,6 +1642,7 @@
           lastFixTimeMs = 0;
           navActive = false;
           pendingRouteAfterGps = false;
+          resetAutoBypassState();
           clearActiveRouteLine();
           updateBearingLine();
           activeRouteCoordsFull = [];
@@ -1592,6 +1665,7 @@
           }
           viaPoints.push([pendingTapPos[0], pendingTapPos[1]]);
           pendingTapPos = null;
+          resetAutoBypassState();
           rebuildViaMarkers();
           updateViaButtonState();
           updateDirectInfo();
@@ -1609,6 +1683,7 @@
         function setDestination(lat, lng, label, autoStartNav) {
           destPos = [lat, lng];
           pendingTapPos = null;
+          resetAutoBypassState();
           updateViaButtonState();
           destLabel = trimText(label) || (lat.toFixed(5) + ', ' + lng.toFixed(5));
           offRouteCount = 0;
@@ -1887,6 +1962,7 @@
           routeConfirmedLabel = '';
           pendingTapPos = null;
           viaPoints = [];
+          resetAutoBypassState();
           clearViaMarkers();
           updateViaButtonState();
           destPos = null;
@@ -2006,3 +2082,8 @@
   </script>
 </body>
 </html>
+```[cite: 1]
+
+### 動作確認の目安
+* **通常モードで自動回避が効いたとき**：`#status` に `自動経由` や `自動下道` が表示され、一般道側へ線が引かれます[cite: 1]。
+* **回避できなかったとき**：最大6回の再検索後に元の候補へ戻り、`高速/有料含` と表示されます[cite: 1]。その場合は地図をタップして手動の「経由」ボタンで一般道側の地点を追加してみてください[cite: 1]。
