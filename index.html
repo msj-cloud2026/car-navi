@@ -499,6 +499,10 @@
           {
             js: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/leaflet.js',
             css: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/leaflet.css'
+          },
+          {
+            js: 'https://cdn.jsdelivr.net/npm/leaflet@1.7.1/dist/leaflet.js',
+            css: 'https://cdn.jsdelivr.net/npm/leaflet@1.7.1/dist/leaflet.css'
           }
         ],
         tileUrls: [
@@ -507,7 +511,8 @@
         ],
         tileAttribution: '地理院タイル',
         addressSearchUrl: 'https://msearch.gsi.go.jp/address-search/AddressSearch?q={q}',
-        routeUrlTemplate: 'https://router.project-osrm.org/route/v1/driving/{coords}?overview=full&geometries=geojson&steps=true&alternatives={alternatives}'
+        routeUrlTemplate: 'https://router.project-osrm.org/route/v1/driving/{coords}?overview=full&geometries=geojson&steps=true&alternatives={alternatives}',
+        routeFallbackUrlTemplate: 'https://router.project-osrm.org/route/v1/driving/{coords}?overview=simplified&geometries=geojson&steps=true&alternatives=false'
       };
 
       var LEAFLET_CANDIDATES = SERVICE_CONFIG.leafletCandidates;
@@ -532,11 +537,26 @@
           var script = document.createElement('script');
           script.src = item.js;
           script.async = false;
+          var settled = false;
+          var guardTimer = setTimeout(function () {
+            if (settled) return;
+            settled = true;
+            tryNext();
+          }, 9000);
+
           script.onload = function () {
+            if (settled) return;
+            settled = true;
+            clearTimeout(guardTimer);
             if (typeof window.L !== 'undefined') onReady();
             else tryNext();
           };
-          script.onerror = tryNext;
+          script.onerror = function () {
+            if (settled) return;
+            settled = true;
+            clearTimeout(guardTimer);
+            tryNext();
+          };
           document.body.appendChild(script);
         }
         tryNext();
@@ -598,11 +618,11 @@
           });
           tileLayer.on('tileerror', function () {
             tileErrorCount += 1;
-            if (tileErrorCount >= 8 && tileIdx + 1 < tileUrls.length) {
+            if (tileErrorCount >= 5 && tileIdx + 1 < tileUrls.length) {
               tileIdx += 1;
               mountTileLayer();
               setStatus('淡色地図へ切替');
-            } else if (tileErrorCount >= 8) {
+            } else if (tileErrorCount >= 12) {
               setStatus('タイル取得エラー');
             }
           });
@@ -710,7 +730,8 @@
             .replace(/&/g, '&amp;')
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;');
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
         }
 
         function loadSearchHistory() {
@@ -791,8 +812,7 @@
               searchInput.value = q;
               hideHistoryList();
               closeSearchPopup();
-              if (!hasPrefecture(q)) executeAddressSearch(q, DEFAULT_PREFECTURE + q);
-              else executeAddressSearch(q, '');
+              runAddressSearch(q);
               return;
             }
             target = target.parentNode;
@@ -827,9 +847,7 @@
           if (routeBtn) {
             routeBtn.className = isOpen ? 'route-btn open' : 'route-btn';
             routeBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-            if (selectedRouteMode === 'distance') routeBtn.textContent = '距離';
-            else if (selectedRouteMode === 'wide') routeBtn.textContent = '広路';
-            else routeBtn.textContent = '直進';
+            routeBtn.textContent = 'ルート';
           }
           for (var i = 0; i < routeChoiceBtns.length; i++) {
             var b = routeChoiceBtns[i];
@@ -1082,7 +1100,8 @@
           if (!routeLatLngs || !routeLatLngs.length) return -1;
           var bestIdx = 0;
           var bestDist = 999999999;
-          for (var i = 0; i < routeLatLngs.length; i++) {
+          var step = routeLatLngs.length > 1500 ? 3 : 1;
+          for (var i = 0; i < routeLatLngs.length; i += step) {
             var d = calcDistance(lat, lng, routeLatLngs[i][0], routeLatLngs[i][1]);
             if (d < bestDist) {
               bestDist = d;
@@ -1237,18 +1256,27 @@
         }
 
         function renderActiveRoutePolyline() {
-          clearActiveRouteLine();
-          if (!activeRouteCoordsFull || activeRouteCoordsFull.length < 2) return;
+          if (!activeRouteCoordsFull || activeRouteCoordsFull.length < 2) {
+            clearActiveRouteLine();
+            return;
+          }
           var zoom = map ? map.getZoom() : 16;
           var displayCoords = simplifyRouteForZoom(activeRouteCoordsFull, zoom);
           var color = '#00e676';
           if (activeRouteMode === 'distance') color = '#ffd54f';
           else if (activeRouteMode === 'wide') color = '#ff80ab';
-          activeRouteLine = L.polyline(displayCoords, {
-            color: color,
-            weight: zoom >= 15 ? 6 : 4,
-            opacity: 0.92
-          }).addTo(map);
+          var weight = zoom >= 15 ? 6 : 4;
+
+          if (!activeRouteLine) {
+            activeRouteLine = L.polyline(displayCoords, {
+              color: color,
+              weight: weight,
+              opacity: 0.92
+            }).addTo(map);
+          } else {
+            activeRouteLine.setLatLngs(displayCoords);
+            activeRouteLine.setStyle({ color: color, weight: weight, opacity: 0.92 });
+          }
         }
 
         function updateSpeedTier(speedKmh) {
@@ -1308,7 +1336,6 @@
           lastSpeakTime = now;
           if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
             try {
-              if (window.speechSynthesis.cancel) window.speechSynthesis.cancel();
               var u = new SpeechSynthesisUtterance(text);
               u.lang = 'ja-JP';
               u.rate = 1.0;
@@ -1317,29 +1344,61 @@
           }
         }
 
-        function xhrJsonGet(url, timeoutMs, onSuccess, onFail) {
+        function xhrJsonGet(url, timeoutMs, onSuccess, onFail, retriesLeft) {
+          var maxRetries = (typeof retriesLeft === 'number') ? retriesLeft : 1;
           var xhr = new XMLHttpRequest();
           var done = false;
-          function failOnce(msg) {
+          var timer = null;
+
+          function failOnce(msg, isTransient) {
             if (done) return;
             done = true;
+            if (timer) { clearTimeout(timer); timer = null; }
+            if (maxRetries > 0 && isTransient) {
+              setTimeout(function () {
+                xhrJsonGet(url, timeoutMs, onSuccess, onFail, maxRetries - 1);
+              }, 800);
+              return;
+            }
             onFail(msg);
           }
-          xhr.open('GET', url, true);
+
+          try {
+            xhr.open('GET', url, true);
+          } catch (e) {
+            failOnce('送信エラー', false);
+            return;
+          }
+
           if ('timeout' in xhr) xhr.timeout = timeoutMs;
+          timer = setTimeout(function () {
+            try { xhr.abort(); } catch (e) {}
+            failOnce('タイムアウト', true);
+          }, timeoutMs + 500);
+
           xhr.onreadystatechange = function () {
             if (done || xhr.readyState !== 4) return;
+            if (timer) { clearTimeout(timer); timer = null; }
             if (xhr.status >= 200 && xhr.status < 300) {
               done = true;
-              try { onSuccess(JSON.parse(xhr.responseText)); }
-              catch (e) { failOnce('JSON解析エラー'); }
+              var raw = xhr.responseText || '';
+              if (!trimText(raw)) {
+                failOnce('空レスポンス', true);
+                return;
+              }
+              try {
+                onSuccess(JSON.parse(raw));
+              } catch (e) {
+                failOnce('JSON解析エラー', false);
+              }
             } else {
-              failOnce(xhr.status === 0 ? 'TLS/通信ブロック' : 'HTTP ' + xhr.status);
+              var transient = (xhr.status === 0 || xhr.status === 408 || xhr.status === 429 || xhr.status >= 500);
+              failOnce(xhr.status === 0 ? 'TLS/通信ブロック' : 'HTTP ' + xhr.status, transient);
             }
           };
-          xhr.onerror = function () { failOnce('通信エラー'); };
-          xhr.ontimeout = function () { failOnce('タイムアウト'); };
-          try { xhr.send(); } catch (e) { failOnce('送信エラー'); }
+          xhr.onerror = function () { failOnce('通信エラー', true); };
+          xhr.ontimeout = function () { failOnce('タイムアウト', true); };
+          try { xhr.send(); } catch (e) { failOnce('送信エラー', true); }
         }
 
         function getTurnArrow(step) {
@@ -1522,9 +1581,28 @@
           pts.push(destPos);
           var segs = [];
           for (var j = 0; j < pts.length; j++) {
-            segs.push(pts[j][1] + ',' + pts[j][0]);
+            segs.push(pts[j][1].toFixed(6) + ',' + pts[j][0].toFixed(6));
           }
           return segs.join(';');
+        }
+
+        function handleRouteResponse(d, prevFetchTime, isReroute) {
+          isFetchingRoute = false;
+          var routes = (d && d.routes) ? d.routes : [];
+          if (!routes.length) {
+            lastRouteError = (d && d.code) ? d.code : 'ルートなし';
+            lastRouteFailTime = new Date().getTime();
+            lastRouteFetchTime = prevFetchTime;
+            routeConfirmedLabel = '';
+            guideTextEl.textContent = 'ルート取得不可（' + lastRouteError + '）';
+            refreshHudStatus();
+            updateDistanceSummary();
+            return;
+          }
+          cachedRoutes = routes;
+          buildRouteCandidatesFromCache(routes);
+          lastRouteFailTime = 0;
+          applySelectedRoute(selectedRouteMode, !isReroute);
         }
 
         function fetchRouteChoices(force, isReroute) {
@@ -1552,32 +1630,22 @@
             .replace('{alternatives}', altParam);
 
           xhrJsonGet(url, 12000, function (d) {
-            isFetchingRoute = false;
-            var routes = (d && d.routes) ? d.routes : [];
-            if (!routes.length) {
-              lastRouteError = (d && d.code) ? d.code : 'ルートなし';
+            handleRouteResponse(d, prevFetchTime, isReroute);
+          }, function (reason) {
+            var fallbackUrl = SERVICE_CONFIG.routeFallbackUrlTemplate.replace('{coords}', coordsParam);
+            xhrJsonGet(fallbackUrl, 12000, function (d2) {
+              handleRouteResponse(d2, prevFetchTime, isReroute);
+            }, function () {
+              isFetchingRoute = false;
+              lastRouteError = reason || '取得不可';
               lastRouteFailTime = new Date().getTime();
               lastRouteFetchTime = prevFetchTime;
               routeConfirmedLabel = '';
               guideTextEl.textContent = 'ルート取得不可（' + lastRouteError + '）';
               refreshHudStatus();
               updateDistanceSummary();
-              return;
-            }
-            cachedRoutes = routes;
-            buildRouteCandidatesFromCache(routes);
-            lastRouteFailTime = 0;
-            applySelectedRoute(selectedRouteMode, !isReroute);
-          }, function (reason) {
-            isFetchingRoute = false;
-            lastRouteError = reason || '取得不可';
-            lastRouteFailTime = new Date().getTime();
-            lastRouteFetchTime = prevFetchTime;
-            routeConfirmedLabel = '';
-            guideTextEl.textContent = 'ルート取得不可（' + lastRouteError + '）';
-            refreshHudStatus();
-            updateDistanceSummary();
-          });
+            }, 0);
+          }, 1);
         }
 
         function updateDirectInfo() {
@@ -1730,43 +1798,59 @@
           return items;
         }
 
-        function executeAddressSearch(rawQuery, fallbackQuery) {
-          var q = normalizeAddress(rawQuery);
-          if (!q) return;
-          saveSearchHistory(trimText(rawQuery));
-          guideTextEl.textContent = '検索中: ' + q;
-          var url = SERVICE_CONFIG.addressSearchUrl.replace('{q}', encodeURIComponent(q));
-          xhrJsonGet(url, 10000, function (list) {
-            if (!list || !list.length) {
-              if (fallbackQuery) { executeAddressSearch(fallbackQuery, ''); return; }
-              var shortened = q.replace(/-[0-9]+$/, '');
-              if (shortened && shortened !== q && shortened.indexOf('-') !== -1) {
-                executeAddressSearch(shortened, '');
+        function runAddressSearch(rawQuery) {
+          var trimmed = trimText(rawQuery);
+          var normalized = normalizeAddress(trimmed);
+          if (!normalized) return;
+          saveSearchHistory(trimmed);
+
+          var queries = [normalized];
+          if (!hasPrefecture(normalized)) queries.push(DEFAULT_PREFECTURE + normalized);
+          var shortened = normalized.replace(/-[0-9]+$/, '');
+          if (shortened && shortened !== normalized && shortened.indexOf('-') !== -1) {
+            queries.push(shortened);
+          }
+
+          var idx = 0;
+          var lastError = '';
+
+          function tryQuery() {
+            if (idx >= queries.length) {
+              hideSearchCandidates();
+              if (lastError) {
+                guideTextEl.textContent = '検索通信エラー（' + lastError + '）';
+                setStatus('検索エラー: ' + lastError);
+              } else {
+                guideTextEl.textContent = '検索みつかりません';
+                setStatus('検索みつかりません');
+                focusCurrentPositionOnce();
+              }
+              return;
+            }
+            var q = queries[idx++];
+            guideTextEl.textContent = '検索中: ' + q;
+            var url = SERVICE_CONFIG.addressSearchUrl.replace('{q}', encodeURIComponent(q));
+            xhrJsonGet(url, 10000, function (list) {
+              if (!list || !list.length) {
+                tryQuery();
                 return;
               }
-              hideSearchCandidates();
-              guideTextEl.textContent = '検索みつかりません';
-              setStatus('検索みつかりません');
-              focusCurrentPositionOnce();
-              return;
-            }
-            var items = buildCandidateList(list, q);
-            if (!items.length) {
-              hideSearchCandidates();
-              guideTextEl.textContent = '検索みつかりません';
-              setStatus('検索みつかりません');
-              focusCurrentPositionOnce();
-              return;
-            }
-            searchCandidateItems = items;
-            selectedCandidateIndex = 0;
-            renderSearchCandidates();
-            guideTextEl.textContent = items.length + '件の候補からタップで選択';
-          }, function (reason) {
-            hideSearchCandidates();
-            guideTextEl.textContent = '検索通信エラー（' + (reason || '失敗') + '）';
-            setStatus('検索エラー: ' + (reason || '失敗'));
-          });
+              var items = buildCandidateList(list, q);
+              if (!items.length) {
+                tryQuery();
+                return;
+              }
+              searchCandidateItems = items;
+              selectedCandidateIndex = 0;
+              renderSearchCandidates();
+              guideTextEl.textContent = items.length + '件の候補からタップで選択';
+            }, function (reason) {
+              lastError = reason || '失敗';
+              tryQuery();
+            }, 1);
+          }
+
+          tryQuery();
         }
 
         function checkOffRoute(acc) {
@@ -2027,8 +2111,7 @@
           var q = trimText(searchInput.value);
           if (!q) return;
           closeSearchPopup();
-          if (!hasPrefecture(q)) executeAddressSearch(q, DEFAULT_PREFECTURE + q);
-          else executeAddressSearch(q, '');
+          runAddressSearch(q);
         });
         viaBtn.addEventListener('click', function () {
           closeSearchPopup();
