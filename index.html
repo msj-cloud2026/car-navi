@@ -543,6 +543,7 @@
         ],
         tileAttribution: '地理院タイル',
         addressSearchUrl: 'https://msearch.gsi.go.jp/address-search/AddressSearch?q={q}',
+        reverseGeocodeUrl: 'https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress?lat={lat}&lon={lng}',
         routeUrlTemplate: 'https://router.project-osrm.org/route/v1/driving/{coords}?overview=full&geometries=geojson&steps=true&alternatives={alternatives}',
         routeFallbackUrlTemplate: 'https://router.project-osrm.org/route/v1/driving/{coords}?overview=simplified&geometries=geojson&steps=true&alternatives=false',
         weatherUrlTemplate: 'https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lng}&current=temperature_2m,weather_code&timezone=Asia%2FTokyo'
@@ -614,12 +615,25 @@
         var DEAD_RECKON_MAX_MS = 60000;
         var DEAD_RECKON_TICK_MS = 1000;
 
-        var WEATHER_INTERVAL_MS = 3600000; // 1時間
+        var WEATHER_INTERVAL_MS = 1800000; // 30分
 
         var ROUTE_MODE_LABELS = {
           straight: '直進優先',
           distance: '距離優先',
           wide: '広路優先'
+        };
+
+        var PREF_MAP = {
+          '01': '北海道', '02': '青森県', '03': '岩手県', '04': '宮城県', '05': '秋田県',
+          '06': '山形県', '07': '福島県', '08': '茨城県', '09': '栃木県', '10': '群馬県',
+          '11': '埼玉県', '12': '千葉県', '13': '東京都', '14': '神奈川県', '15': '新潟県',
+          '16': '富山県', '17': '石川県', '18': '福井県', '19': '山梨県', '20': '長野県',
+          '21': '岐阜県', '22': '静岡県', '23': '愛知県', '24': '三重県', '25': '滋賀県',
+          '26': '京都府', '27': '大阪府', '28': '兵庫県', '29': '奈良県', '30': '和歌山県',
+          '31': '鳥取県', '32': '島根県', '33': '岡山県', '34': '広島県', '35': '山口県',
+          '36': '徳島県', '37': '香川県', '38': '愛媛県', '39': '高知県', '40': '福岡県',
+          '41': '佐賀県', '42': '長崎県', '43': '熊本県', '44': '大分県', '45': '宮崎県',
+          '46': '鹿児島県', '47': '沖縄県'
         };
 
         var map = L.map('map', {
@@ -805,6 +819,13 @@
               window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(memoryHistory));
             }
           } catch (e) {}
+        }
+
+        function recordDestinationToHistoryOnRoute() {
+          if (!destLabel) return;
+          if (/^地図\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/.test(destLabel)) return;
+          var cleaned = normalizeAddress(destLabel) || trimText(destLabel);
+          if (cleaned) saveSearchHistory(cleaned);
         }
 
         function hideHistoryList() {
@@ -1015,6 +1036,8 @@
         function normalizeAddress(raw) {
           var s = trimText(raw)
             .replace(/[０-９]/g, function (ch) { return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0); })
+            .replace(/－/g, '-')
+            .replace(/^(?:〒\s*)?\d{3}(?:-?\d{4})?(?:\s+| )*/g, '')
             .replace(/([一二三四五六七八九十])丁目/g, function (_, k) {
               var m = { '一': '1', '二': '2', '三': '3', '四': '4', '五': '5', '六': '6', '七': '7', '八': '8', '九': '9', '十': '10' };
               return m[k] + '丁目';
@@ -1441,6 +1464,27 @@
           try { xhr.send(); } catch (e) { failOnce('送信エラー', true); }
         }
 
+        function reverseGeocodeAddress(lat, lng, onResolved) {
+          var url = SERVICE_CONFIG.reverseGeocodeUrl
+            .replace('{lat}', Number(lat).toFixed(6))
+            .replace('{lng}', Number(lng).toFixed(6));
+
+          xhrJsonGet(url, 7000, function (d) {
+            var res = d && d.results;
+            if (!res || !res.muniCd) {
+              if (onResolved) onResolved('');
+              return;
+            }
+            var code = String(res.muniCd);
+            var lv01Nm = trimText(res.lv01Nm || '');
+            var pref = PREF_MAP[code.slice(0, 2)] || '';
+            var addr = trimText(pref + lv01Nm);
+            if (onResolved) onResolved(addr);
+          }, function () {
+            if (onResolved) onResolved('');
+          }, 0);
+        }
+
         function weatherCodeToDisplay(code) {
           if (code === 0) return { icon: '☀', label: '快晴' };
           if (code === 1 || code === 2) return { icon: '🌤', label: '晴れ' };
@@ -1750,6 +1794,7 @@
           if (mode !== 'distance' && mode !== 'wide') mode = 'straight';
           selectedRouteMode = mode;
           updateRouteButtonState();
+          recordDestinationToHistoryOnRoute();
 
           if (!destPos) {
             routeConfirmedLabel = ROUTE_MODE_LABELS[selectedRouteMode];
@@ -1887,7 +1932,7 @@
           var trimmed = trimText(rawQuery);
           var normalized = normalizeAddress(trimmed);
           if (!normalized) return;
-          saveSearchHistory(trimmed);
+          saveSearchHistory(normalized);
 
           var queries = [normalized];
           if (!hasPrefecture(normalized)) queries.push(DEFAULT_PREFECTURE + normalized);
@@ -2217,15 +2262,34 @@
           closeRoutePopup();
           hideSearchCandidates();
           unlockAudio();
-          pendingTapPos = [e.latlng.lat, e.latlng.lng];
+          var lat = e.latlng.lat;
+          var lng = e.latlng.lng;
+          pendingTapPos = [lat, lng];
           updateViaButtonState();
+
           if (navActive && destPos) {
             guideTextEl.textContent = 'タップ位置を控えました。「経由」で経由地追加';
             setStatus('経由候補あり');
+            reverseGeocodeAddress(lat, lng, function (addr) {
+              if (addr && navActive && pendingTapPos &&
+                  Math.abs(pendingTapPos[0] - lat) < 0.00001 && Math.abs(pendingTapPos[1] - lng) < 0.00001) {
+                guideTextEl.textContent = addr + ' を経由候補に控えました';
+              }
+            });
             return;
           }
-          setDestination(e.latlng.lat, e.latlng.lng, '地図 ' + e.latlng.lat.toFixed(4) + ',' + e.latlng.lng.toFixed(4), false);
-          guideTextEl.textContent = '目的地を設定。「経由」で直前タップ位置を経由地化';
+
+          var fallbackLabel = '地図 ' + lat.toFixed(4) + ',' + lng.toFixed(4);
+          setDestination(lat, lng, fallbackLabel, false);
+          guideTextEl.textContent = '目的地を設定。「ルート」でナビ開始';
+
+          reverseGeocodeAddress(lat, lng, function (addr) {
+            if (!addr || !destPos) return;
+            if (Math.abs(destPos[0] - lat) < 0.00001 && Math.abs(destPos[1] - lng) < 0.00001) {
+              destLabel = addr;
+              updateDirectInfo();
+            }
+          });
         });
         map.on('dragstart', function () {
           closeSearchPopup();
