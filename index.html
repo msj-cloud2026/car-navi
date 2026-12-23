@@ -95,23 +95,21 @@
     #routeChoiceRow {
       display: -webkit-flex;
       display: flex;
-      -webkit-flex-wrap: wrap;
-      flex-wrap: wrap;
       -webkit-align-items: center;
       align-items: center;
       min-width: 0;
     }
     .route-choice-btn {
-      -webkit-flex: 1 1 30%;
-      flex: 1 1 30%;
-      min-width: 84px;
-      height: 42px;
-      margin: 0 0 5px 5px;
-      padding: 0 4px;
+      -webkit-flex: 1 1 0;
+      flex: 1 1 0;
+      height: 44px;
+      margin-left: 5px;
+      padding: 0 2px;
       background: #263238;
       border: 1px solid #607d8b;
-      font-size: 11px;
+      font-size: 12px;
     }
+    .route-choice-btn:first-child { margin-left: 0; }
     .route-choice-btn.active {
       background: #01579b;
       border-color: #80d8ff;
@@ -119,7 +117,7 @@
       box-shadow: inset 0 0 0 1px #80d8ff;
     }
     #routeCloseRow {
-      margin-top: 2px;
+      margin-top: 6px;
     }
     #routeCloseBtn {
       width: 100%;
@@ -421,13 +419,12 @@
   </div>
 
   <div id="routePopup" aria-label="ルート優先度選択">
-    <div id="routeTitle">ルート候補を選択（OSRM取得候補から比較）</div>
+    <div id="routeTitle">ルート候補を選択（OSRM取得候補から比較・通常は34km/h以下優先）</div>
     <div id="routeChoiceRow">
       <button id="routeNormalBtn" class="route-choice-btn active" type="button" data-mode="normal">通常</button>
       <button id="routeStraightBtn" class="route-choice-btn" type="button" data-mode="straight">直進優先</button>
       <button id="routeDistanceBtn" class="route-choice-btn" type="button" data-mode="distance">距離優先</button>
       <button id="routeWideBtn" class="route-choice-btn" type="button" data-mode="wide">広路優先</button>
-      <button id="routeLocalDenseBtn" class="route-choice-btn" type="button" data-mode="local_dense">下道・交差多</button>
     </div>
     <div id="routeCloseRow">
       <button id="routeCloseBtn" type="button">閉じる</button>
@@ -506,6 +503,7 @@
         var DEFAULT_PREFECTURE = '兵庫県';
         var LONG_DISTANCE_THRESHOLD_METERS = 100000;
         var LONG_DISTANCE_VIEW_METERS = 10000;
+        var LOCAL_SPEED_THRESHOLD_KMH = 34;
 
         var TURN_APPROACH_LOW_METERS = 250;
         var TURN_APPROACH_HIGH_METERS = 500;
@@ -519,8 +517,7 @@
           normal: '通常',
           straight: '直進優先',
           distance: '距離優先',
-          wide: '広路優先',
-          local_dense: '下道・交差多'
+          wide: '広路優先'
         };
 
         var map = L.map('map', {
@@ -580,7 +577,7 @@
         var destPos = null;
         var destLabel = '';
 
-        var routeCandidates = { normal: null, straight: null, distance: null, wide: null, local_dense: null };
+        var routeCandidates = { normal: null, straight: null, distance: null, wide: null };
         var lastRouteError = '';
         var selectedRouteMode = 'normal';
         var activeRouteMode = 'normal';
@@ -696,7 +693,6 @@
             if (selectedRouteMode === 'straight') routeBtn.textContent = '直進';
             else if (selectedRouteMode === 'distance') routeBtn.textContent = '距離';
             else if (selectedRouteMode === 'wide') routeBtn.textContent = '広路';
-            else if (selectedRouteMode === 'local_dense') routeBtn.textContent = '交差';
             else routeBtn.textContent = 'ルート';
           }
           for (var i = 0; i < routeChoiceBtns.length; i++) {
@@ -1111,7 +1107,6 @@
           if (activeRouteMode === 'straight') color = '#00e676';
           else if (activeRouteMode === 'distance') color = '#ffd54f';
           else if (activeRouteMode === 'wide') color = '#ff80ab';
-          else if (activeRouteMode === 'local_dense') color = '#ff9100';
           activeRouteLine = L.polyline(displayCoords, {
             color: color,
             weight: zoom >= 15 ? 6 : 4,
@@ -1272,53 +1267,62 @@
           return turns;
         }
 
-        function calcStepDensityPerKm(route) {
-          var steps = collectRouteSteps(route);
-          var distKm = ((route && route.distance) || 0) / 1000;
-          if (distKm <= 0.05) return 0;
-          return steps.length / distKm;
+        function calcUnder34Ratio(route) {
+          var legs = (route && route.legs) || [];
+          var totalDist = 0;
+          var underDist = 0;
+          for (var i = 0; i < legs.length; i++) {
+            var steps = legs[i].steps || [];
+            for (var j = 0; j < steps.length; j++) {
+              var st = steps[j];
+              var dist = st.distance || 0;
+              var dur = st.duration || 0;
+              if (dist <= 0) continue;
+              totalDist += dist;
+              var avgKmh = dur > 0 ? (dist / dur) * 3.6 : 0;
+              if (avgKmh <= LOCAL_SPEED_THRESHOLD_KMH) {
+                underDist += dist;
+              }
+            }
+          }
+          if (totalDist <= 0) return 0;
+          return underDist / totalDist;
         }
 
-        function scoreLocalDenseRoute(route) {
-          var steps = collectRouteSteps(route);
-          var distMeters = (route && route.distance) || 0;
-          var distKm = distMeters / 1000;
-          var density = calcStepDensityPerKm(route);
-          var turns = countRouteTurns(route);
-          var highwayPenalty = 0;
+        function scoreLocalUnder34(route) {
+          var ratio = calcUnder34Ratio(route);
+          var score = ratio * 100;
           var legs = (route && route.legs) || [];
-          var hwKeywords = ['高速', '自動車道', '有料', 'expressway', 'motorway', 'toll', 'バイパス'];
-
+          var hwKeywords = ['高速', '自動車道', '有料', 'バイパス', 'motorway', 'expressway', 'toll'];
           for (var i = 0; i < legs.length; i++) {
-            var legSteps = legs[i].steps || [];
-            for (var j = 0; j < legSteps.length; j++) {
-              var st = legSteps[j];
+            var steps = legs[i].steps || [];
+            for (var j = 0; j < steps.length; j++) {
+              var st = steps[j];
               var name = String(st.name || '').toLowerCase();
               var dist = st.distance || 0;
               var dur = st.duration || 0;
               var avgKmh = dur > 0 ? (dist / dur) * 3.6 : 0;
-
               for (var k = 0; k < hwKeywords.length; k++) {
                 if (name.indexOf(hwKeywords[k]) !== -1) {
-                  highwayPenalty += 18;
+                  score -= 20;
                   break;
                 }
               }
-              if (dist >= 1500 && avgKmh >= 75) highwayPenalty += 8;
+              if (avgKmh > LOCAL_SPEED_THRESHOLD_KMH && dist >= 500) {
+                score -= ((avgKmh - LOCAL_SPEED_THRESHOLD_KMH) * 0.4);
+              }
             }
           }
-
-          /* 交差点密度(steps/km)を加点し、折れ数と高速・極端な大回りを減点 */
-          var detourPenalty = distKm * 0.25;
-          return (density * 8) - (turns * 4) - highwayPenalty - detourPenalty + (steps.length * 0.05);
+          score -= countRouteTurns(route) * 1.5;
+          return score;
         }
 
-        function pickLocalDenseRoute(routes) {
+        function pickLocalUnder34Route(routes) {
           if (!routes || !routes.length) return null;
           var best = routes[0];
-          var bestScore = scoreLocalDenseRoute(routes[0]);
+          var bestScore = scoreLocalUnder34(routes[0]);
           for (var i = 1; i < routes.length; i++) {
-            var s = scoreLocalDenseRoute(routes[i]);
+            var s = scoreLocalUnder34(routes[i]);
             if (s > bestScore) {
               bestScore = s;
               best = routes[i];
@@ -1397,7 +1401,7 @@
         }
 
         function applySelectedRoute(mode, announce) {
-          var candidate = routeCandidates[mode] || routeCandidates.normal || routeCandidates.straight || routeCandidates.distance || routeCandidates.wide || routeCandidates.local_dense;
+          var candidate = routeCandidates[mode] || routeCandidates.normal || routeCandidates.straight || routeCandidates.distance || routeCandidates.wide;
           if (!candidate) return;
           var effectiveMode = routeCandidates[mode] ? mode : 'normal';
           activeRouteMode = effectiveMode;
@@ -1418,12 +1422,11 @@
 
           var modeLabel = ROUTE_MODE_LABELS[effectiveMode] || '通常';
           var turns = Math.round(countRouteTurns(candidate));
-          var density = calcStepDensityPerKm(candidate);
-          var densityLabel = density >= 4.0 ? '交差多' : '交差少';
-          routeConfirmedLabel = modeLabel + '(折' + turns + '/' + densityLabel + ')';
+          var underPct = Math.round(calcUnder34Ratio(candidate) * 100);
+          routeConfirmedLabel = modeLabel + '(折' + turns + '/34↓' + underPct + '%)';
           refreshHudStatus();
           guideTextEl.textContent =
-            modeLabel + '（総' + formatKm(candidate.distance || 0) + ' / ' + densityLabel + ' ' + density.toFixed(1) + '/km / 折' + turns + '）';
+            modeLabel + 'ルート（総距離 ' + formatKm(candidate.distance || 0) + ' / 折 ' + turns + '回 / 34↓' + underPct + '%）';
 
           updateDistanceSummary();
           checkGuidance();
@@ -1435,7 +1438,7 @@
         function finalizeRouteChoices(isReroute) {
           isFetchingRoute = false;
 
-          if (!routeCandidates.normal && !routeCandidates.straight && !routeCandidates.distance && !routeCandidates.wide && !routeCandidates.local_dense) {
+          if (!routeCandidates.normal && !routeCandidates.straight && !routeCandidates.distance && !routeCandidates.wide) {
             var reason = lastRouteError || '取得不可';
             lastRouteFailTime = new Date().getTime();
             lastRouteFetchTime = 0;
@@ -1474,7 +1477,7 @@
           isFetchingRoute = true;
           pendingRouteAfterGps = false;
 
-          routeCandidates = { normal: null, straight: null, distance: null, wide: null, local_dense: null };
+          routeCandidates = { normal: null, straight: null, distance: null, wide: null };
           lastRouteError = '';
           setStatus((ROUTE_MODE_LABELS[selectedRouteMode] || '通常') + 'ルート検索中...');
 
@@ -1492,11 +1495,10 @@
               finalizeRouteChoices(isReroute);
               return;
             }
-            routeCandidates.normal = routes[0];
+            routeCandidates.normal = pickLocalUnder34Route(routes) || routes[0];
             routeCandidates.straight = pickStraightestRoute(routes) || routes[0];
             routeCandidates.distance = pickShortestRoute(routes) || routes[0];
             routeCandidates.wide = pickWidestRoute(routes) || routes[0];
-            routeCandidates.local_dense = pickLocalDenseRoute(routes) || routes[0];
             finalizeRouteChoices(isReroute);
           }, function (reason) {
             lastRouteError = reason || '取得不可';
@@ -1519,7 +1521,7 @@
         function startNavigationWithMode(mode, announce) {
           closeSearchPopup();
           hideSearchCandidates();
-          if (mode !== 'straight' && mode !== 'distance' && mode !== 'wide' && mode !== 'local_dense') mode = 'normal';
+          if (mode !== 'straight' && mode !== 'distance' && mode !== 'wide') mode = 'normal';
           selectedRouteMode = mode;
           updateRouteButtonState();
 
@@ -1600,7 +1602,7 @@
           offRouteCount = 0;
           autoZoomActive = false;
           savedZoomBeforeTurn = null;
-          routeCandidates = { normal: null, straight: null, distance: null, wide: null, local_dense: null };
+          routeCandidates = { normal: null, straight: null, distance: null, wide: null };
           lastRouteError = '';
           lastRouteFailTime = 0;
           activeRouteCoordsFull = [];
@@ -1876,7 +1878,7 @@
           destPos = null;
           destLabel = '';
           lastRenderedHeading = null;
-          routeCandidates = { normal: null, straight: null, distance: null, wide: null, local_dense: null };
+          routeCandidates = { normal: null, straight: null, distance: null, wide: null };
           lastRouteError = '';
           lastRouteFailTime = 0;
           activeRouteCoordsFull = [];
