@@ -419,7 +419,7 @@
   </div>
 
   <div id="routePopup" aria-label="ルート優先度選択">
-    <div id="routeTitle">ルート候補を選択（高速/有料・70超除外・通常は25km/h以下優先）</div>
+    <div id="routeTitle">ルート候補を選択（通常は高速・有料を避けた下道優先）</div>
     <div id="routeChoiceRow">
       <button id="routeNormalBtn" class="route-choice-btn active" type="button" data-mode="normal">通常</button>
       <button id="routeStraightBtn" class="route-choice-btn" type="button" data-mode="straight">直進優先</button>
@@ -503,9 +503,6 @@
         var DEFAULT_PREFECTURE = '兵庫県';
         var LONG_DISTANCE_THRESHOLD_METERS = 100000;
         var LONG_DISTANCE_VIEW_METERS = 10000;
-        var LOCAL_SPEED_THRESHOLD_KMH = 25;
-        var MAX_ALLOWED_STEP_KMH = 70;
-        var MAX_ALLOWED_AVG_KMH = 65;
 
         var TURN_APPROACH_LOW_METERS = 250;
         var TURN_APPROACH_HIGH_METERS = 500;
@@ -1271,107 +1268,53 @@
           return turns;
         }
 
-        function calcUnder25Ratio(route) {
+        function isHighwayOrTollRoute(route) {
           var legs = (route && route.legs) || [];
-          var totalDist = 0;
-          var underDist = 0;
-          for (var i = 0; i < legs.length; i++) {
-            var steps = legs[i].steps || [];
-            for (var j = 0; j < steps.length; j++) {
-              var st = steps[j];
-              var dist = st.distance || 0;
-              var dur = st.duration || 0;
-              if (dist <= 0) continue;
-              totalDist += dist;
-              var avgKmh = dur > 0 ? (dist / dur) * 3.6 : 0;
-              if (avgKmh <= LOCAL_SPEED_THRESHOLD_KMH) {
-                underDist += dist;
-              }
-            }
-          }
-          if (totalDist <= 0) return 0;
-          return underDist / totalDist;
-        }
-
-        function hasHighwayOrToll(route) {
-          var legs = (route && route.legs) || [];
-          var badWords = [
+          var highwayWords = [
             '高速', '自動車道', '有料', 'motorway', 'trunk', 'toll',
             'ランプ', 'ramp', '阪神高速', '名神', '中国道', '山陽道',
             '第二神明', '京滋', '首都高', 'jct'
           ];
-          var totalDist = route && route.distance ? route.distance : 0;
-          var totalDur = route && route.duration ? route.duration : 0;
-          if (totalDist >= 3000 && totalDur > 0 && (totalDist / totalDur) * 3.6 >= MAX_ALLOWED_AVG_KMH) {
-            return true;
-          }
           for (var i = 0; i < legs.length; i++) {
             var steps = legs[i].steps || [];
             for (var j = 0; j < steps.length; j++) {
               var st = steps[j];
-              var name = String(st.name || '').toLowerCase();
-              var ref = String(st.ref || '').toLowerCase();
-              var text = name + ' ' + ref;
-              for (var k = 0; k < badWords.length; k++) {
-                if (text.indexOf(badWords[k]) !== -1) return true;
-              }
-              var dist = st.distance || 0;
-              var dur = st.duration || 0;
-              if (dist >= 1000 && dur > 0 && (dist / dur) * 3.6 >= MAX_ALLOWED_STEP_KMH) {
-                return true;
+              var text = (String(st.name || '') + ' ' + String(st.ref || '')).toLowerCase();
+              for (var k = 0; k < highwayWords.length; k++) {
+                if (text.indexOf(highwayWords[k]) !== -1) return true;
               }
             }
           }
           return false;
         }
 
-        function filterSafeRoutes(routes) {
-          var safe = [];
+        function filterNonHighwayRoutes(routes) {
+          var out = [];
           for (var i = 0; i < routes.length; i++) {
-            if (!hasHighwayOrToll(routes[i])) safe.push(routes[i]);
+            if (!isHighwayOrTollRoute(routes[i])) out.push(routes[i]);
           }
-          return safe;
+          return out;
         }
 
-        function scoreLocalUnder25(route) {
-          var ratio = calcUnder25Ratio(route);
-          var score = ratio * 100;
-          var legs = (route && route.legs) || [];
-          var hwKeywords = ['高速', '自動車道', '有料', 'バイパス', 'motorway', 'expressway', 'toll'];
-          if (hasHighwayOrToll(route)) {
-            score -= 100000;
+        function scoreLocalPriority(route) {
+          var score = 0;
+          if (isHighwayOrTollRoute(route)) {
+            score -= 5000;
           }
-          for (var i = 0; i < legs.length; i++) {
-            var steps = legs[i].steps || [];
-            for (var j = 0; j < steps.length; j++) {
-              var st = steps[j];
-              var name = String(st.name || '').toLowerCase();
-              var dist = st.distance || 0;
-              var dur = st.duration || 0;
-              var avgKmh = dur > 0 ? (dist / dur) * 3.6 : 0;
-              for (var k = 0; k < hwKeywords.length; k++) {
-                if (name.indexOf(hwKeywords[k]) !== -1) {
-                  score -= 5000;
-                  break;
-                }
-              }
-              if (avgKmh > MAX_ALLOWED_STEP_KMH && dist >= 500) {
-                score -= 2000;
-              } else if (avgKmh > LOCAL_SPEED_THRESHOLD_KMH && dist >= 500) {
-                score -= ((avgKmh - LOCAL_SPEED_THRESHOLD_KMH) * 0.6);
-              }
-            }
-          }
+          var distKm = (typeof route.distance === 'number') ? (route.distance / 1000) : 0;
+          var durMin = (typeof route.duration === 'number') ? (route.duration / 60) : 0;
+          score -= distKm * 2.0;
+          score -= durMin * 0.8;
           score -= countRouteTurns(route) * 1.5;
           return score;
         }
 
-        function pickLocalUnder25Route(routes) {
+        function pickLocalPriorityRoute(routes) {
           if (!routes || !routes.length) return null;
           var best = routes[0];
-          var bestScore = scoreLocalUnder25(routes[0]);
+          var bestScore = scoreLocalPriority(routes[0]);
           for (var i = 1; i < routes.length; i++) {
-            var s = scoreLocalUnder25(routes[i]);
+            var s = scoreLocalPriority(routes[i]);
             if (s > bestScore) {
               bestScore = s;
               best = routes[i];
@@ -1450,19 +1393,19 @@
         }
 
         function buildRouteCandidatesFromCache(routes) {
-          var safeRoutes = filterSafeRoutes(routes);
-          var pool = safeRoutes.length ? safeRoutes : routes;
-          var fallbackUsed = (safeRoutes.length === 0 && routes.length > 0);
+          var nonHighway = filterNonHighwayRoutes(routes);
+          var pool = nonHighway.length ? nonHighway : routes;
+          var fallbackUsed = (nonHighway.length === 0 && routes.length > 0);
 
-          routeCandidates.normal = pickLocalUnder25Route(pool) || routes[0] || null;
+          routeCandidates.normal = pickLocalPriorityRoute(pool) || routes[0] || null;
           routeCandidates.straight = pickStraightestRoute(pool) || routes[0] || null;
           routeCandidates.distance = pickShortestRoute(pool) || routes[0] || null;
           routeCandidates.wide = pickWidestRoute(pool) || routes[0] || null;
 
-          routeWarnings.normal = fallbackUsed || (routeCandidates.normal ? hasHighwayOrToll(routeCandidates.normal) : false);
-          routeWarnings.straight = fallbackUsed || (routeCandidates.straight ? hasHighwayOrToll(routeCandidates.straight) : false);
-          routeWarnings.distance = fallbackUsed || (routeCandidates.distance ? hasHighwayOrToll(routeCandidates.distance) : false);
-          routeWarnings.wide = fallbackUsed || (routeCandidates.wide ? hasHighwayOrToll(routeCandidates.wide) : false);
+          routeWarnings.normal = fallbackUsed || (routeCandidates.normal ? isHighwayOrTollRoute(routeCandidates.normal) : false);
+          routeWarnings.straight = fallbackUsed || (routeCandidates.straight ? isHighwayOrTollRoute(routeCandidates.straight) : false);
+          routeWarnings.distance = fallbackUsed || (routeCandidates.distance ? isHighwayOrTollRoute(routeCandidates.distance) : false);
+          routeWarnings.wide = fallbackUsed || (routeCandidates.wide ? isHighwayOrTollRoute(routeCandidates.wide) : false);
         }
 
         function applySelectedRoute(mode, announce) {
@@ -1490,13 +1433,12 @@
 
           var modeLabel = ROUTE_MODE_LABELS[effectiveMode] || '通常';
           var turns = Math.round(countRouteTurns(candidate));
-          var underPct = Math.round(calcUnder25Ratio(candidate) * 100);
-          var warn = routeWarnings[effectiveMode] || hasHighwayOrToll(candidate);
-          routeConfirmedLabel = modeLabel + '(折' + turns + '/25↓' + underPct + '%' + (warn ? '/要確認' : '') + ')';
+          var warn = routeWarnings[effectiveMode] || isHighwayOrTollRoute(candidate);
+          var tag = (effectiveMode === 'normal' && !warn) ? '下道優先' : (warn ? '高速/有料含' : modeLabel);
+          routeConfirmedLabel = modeLabel + '(' + tag + '/折' + turns + ')';
           refreshHudStatus();
           guideTextEl.textContent =
-            modeLabel + 'ルート（総距離 ' + formatKm(candidate.distance || 0) + ' / 折 ' + turns + '回 / 25↓' + underPct + '%）' +
-            (warn ? ' ※高速/有料/70超の可能性' : '');
+            modeLabel + 'ルート（' + tag + ' / 総距離 ' + formatKm(candidate.distance || 0) + ' / 折 ' + turns + '回）';
 
           updateDistanceSummary();
           checkGuidance();
@@ -2064,6 +2006,3 @@
   </script>
 </body>
 </html>
-```[cite: 1]
-
-※OSRM公開サーバーは `alternatives=true` でも最大数本しか返さないため、出発地と目的地の間に高速道路しかない区間では `※高速/有料/70超の可能性` が出ることがあります。その場合は「経由」で一般道側の地点を1つ挟むと回避しやすくなります。
