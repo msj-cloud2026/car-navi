@@ -1,3 +1,4 @@
+HTML
 <!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -1804,7 +1805,7 @@
           }
 
           navActive = true;
-          followMode = true;
+          followMode = !!currentPos;
           autoZoomActive = false;
           savedZoomBeforeTurn = null;
           updateBearingLine();
@@ -2084,6 +2085,7 @@
           updateWeatherIfNeeded(false);
 
           if (destPos && (pendingRouteAfterGps || (!hadPos && navActive && !routeLatLngs.length))) {
+            followMode = true;
             fetchRouteChoices(true, false);
             if (navActive) speak(ROUTE_MODE_LABELS[selectedRouteMode] + 'ルートで案内を開始します');
           } else if (navActive && destPos && !routeLatLngs.length) {
@@ -2291,14 +2293,32 @@
             }
           });
         });
-        map.on('dragstart', function () {
+
+        function releaseFollowMode() {
           closeSearchPopup();
           closeRoutePopup();
           hideSearchCandidates();
           followMode = false;
+          pendingRouteAfterGps = false;
           autoZoomActive = false;
           savedZoomBeforeTurn = null;
+        }
+
+        map.on('dragstart', releaseFollowMode);
+        map.on('movestart', function (e) {
+          if (e && e.originalEvent) releaseFollowMode();
         });
+        var mapEl = document.getElementById('map');
+        if (mapEl) {
+          mapEl.addEventListener('touchstart', function () {
+            if (followMode || pendingRouteAfterGps) {
+              followMode = false;
+              pendingRouteAfterGps = false;
+              autoZoomActive = false;
+              savedZoomBeforeTurn = null;
+            }
+          }, { passive: true });
+        }
       });
     })();
   </script>
