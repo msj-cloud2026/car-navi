@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="theme-color" content="#1b2631">
-  <title>軽量車載ナビ（候補選択・経由対応・自動下道回避・レガシー互換版）</title>
+  <title>軽量車載ナビ（候補選択・経由対応・乗降回数判定・レガシー互換版）</title>
   <link id="leafletCss" rel="stylesheet" href="">
   <style>
     html, body {
@@ -419,7 +419,7 @@
   </div>
 
   <div id="routePopup" aria-label="ルート優先度選択">
-    <div id="routeTitle">ルート候補を選択（通常は高速・有料を自動経由で回避）</div>
+    <div id="routeTitle">ルート候補を選択（通常は直線分割＋乗降回数判定で回避）</div>
     <div id="routeChoiceRow">
       <button id="routeNormalBtn" class="route-choice-btn active" type="button" data-mode="normal">通常</button>
       <button id="routeStraightBtn" class="route-choice-btn" type="button" data-mode="straight">直進優先</button>
@@ -505,6 +505,7 @@
         var LONG_DISTANCE_VIEW_METERS = 10000;
         var MAX_AUTO_BYPASS_ATTEMPTS = 6;
         var HIGHWAY_THRESHOLD_METERS = 500;
+        var HIGHWAY_SEGMENT_GAP_METERS = 300;
 
         var TURN_APPROACH_LOW_METERS = 250;
         var TURN_APPROACH_HIGH_METERS = 500;
@@ -582,6 +583,7 @@
         var bestAutoBypassRoute = null;
         var bestAutoBypassVias = [];
         var bestHighwayMeters = null;
+        var bestHighwaySegments = null;
         var pendingTapPos = null;
         var destPos = null;
         var destLabel = '';
@@ -675,6 +677,7 @@
           bestAutoBypassRoute = null;
           bestAutoBypassVias = [];
           bestHighwayMeters = null;
+          bestHighwaySegments = null;
         }
 
         function escapeHtml(str) {
@@ -1290,30 +1293,62 @@
           return turns;
         }
 
+        var STRICT_HIGHWAY_WORDS = [
+          '高速', '自動車道', '有料', 'motorway', 'toll',
+          '阪神高速', '名神', '中国道', '山陽道', '第二神明', '首都高'
+        ];
+
+        function isHighwayStep(step) {
+          var text = (String((step && step.name) || '') + ' ' + String((step && step.ref) || '')).toLowerCase();
+          for (var k = 0; k < STRICT_HIGHWAY_WORDS.length; k++) {
+            if (text.indexOf(STRICT_HIGHWAY_WORDS[k]) !== -1) return true;
+          }
+          return false;
+        }
+
         function getHighwayMeters(route) {
           if (!route) return 0;
           var legs = (route && route.legs) || [];
-          var strictWords = [
-            '高速', '自動車道', '有料', 'motorway', 'toll',
-            '阪神高速', '名神', '中国道', '山陽道', '第二神明', '首都高'
-          ];
           var meters = 0;
           for (var i = 0; i < legs.length; i++) {
             var steps = legs[i].steps || [];
             for (var j = 0; j < steps.length; j++) {
-              var st = steps[j];
-              var text = (String(st.name || '') + ' ' + String(st.ref || '')).toLowerCase();
-              var hit = false;
-              for (var k = 0; k < strictWords.length; k++) {
-                if (text.indexOf(strictWords[k]) !== -1) {
-                  hit = true;
-                  break;
-                }
+              if (isHighwayStep(steps[j])) {
+                meters += (typeof steps[j].distance === 'number' ? steps[j].distance : 0);
               }
-              if (hit) meters += (typeof st.distance === 'number' ? st.distance : 0);
             }
           }
           return meters;
+        }
+
+        function countHighwaySegments(route) {
+          if (!route) return 0;
+          var legs = (route && route.legs) || [];
+          var segments = 0;
+          var inHighway = false;
+          var localGapMeters = 0;
+
+          for (var i = 0; i < legs.length; i++) {
+            var steps = legs[i].steps || [];
+            for (var j = 0; j < steps.length; j++) {
+              var st = steps[j];
+              var dist = (typeof st.distance === 'number' ? st.distance : 0);
+              if (isHighwayStep(st)) {
+                if (!inHighway) {
+                  segments += 1;
+                  inHighway = true;
+                }
+                localGapMeters = 0;
+              } else if (inHighway) {
+                localGapMeters += dist;
+                if (localGapMeters >= HIGHWAY_SEGMENT_GAP_METERS) {
+                  inHighway = false;
+                  localGapMeters = 0;
+                }
+              }
+            }
+          }
+          return segments;
         }
 
         function isHighwayOrTollRoute(route) {
@@ -1330,9 +1365,13 @@
 
         function scoreLocalPriority(route) {
           var score = 0;
-          if (isHighwayOrTollRoute(route)) {
+          var hwMeters = getHighwayMeters(route);
+          var hwSegs = countHighwaySegments(route);
+          if (hwMeters >= HIGHWAY_THRESHOLD_METERS) {
             score -= 5000;
           }
+          score -= hwSegs * 800;
+          score -= (hwMeters / 1000) * 40;
           var distKm = (typeof route.distance === 'number') ? (route.distance / 1000) : 0;
           var durMin = (typeof route.duration === 'number') ? (route.duration / 60) : 0;
           score -= distKm * 2.0;
@@ -1424,12 +1463,13 @@
           return best;
         }
 
+        // 自車と目的地を結ぶ仮想の直線上に分割経由点を置く（50km規模でも乗降の細切れを抑える）
         function buildAutoBypassCandidates() {
           if (!currentPos || !destPos) return [];
           var lat1 = currentPos[0], lng1 = currentPos[1];
           var lat2 = destPos[0], lng2 = destPos[1];
           var distM = calcDistance(lat1, lng1, lat2, lng2);
-          if (distM < 1500) return [];
+          if (distM < 2000) return [];
 
           var cosLat = Math.cos(toRad((lat1 + lat2) / 2));
           var dLat = lat2 - lat1;
@@ -1438,23 +1478,25 @@
           var perpLat = -dLng / len;
           var perpLng = dLat / len;
 
-          var offsetsMeters = distM >= 25000 ? [3000, 7000, 14000] : [1500, 3500, 7000];
-          var fractions = [0.5, 0.35, 0.65];
-          var candidates = [];
+          var ratios = distM >= 25000
+            ? [[0.50], [0.25, 0.75], [0.33, 0.67], [0.20, 0.50, 0.80]]
+            : [[0.50], [0.35, 0.65], [0.30, 0.70]];
 
-          for (var o = 0; o < offsetsMeters.length; o++) {
-            var offDeg = offsetsMeters[o] / 111320;
-            var f = fractions[o % fractions.length];
-            var baseLat = lat1 + (lat2 - lat1) * f;
-            var baseLng = lng1 + (lng2 - lng1) * f;
-            var signs = [1, -1];
-            for (var s = 0; s < signs.length; s++) {
-              var sign = signs[s];
-              var cLat = baseLat + perpLat * offDeg * sign;
-              var cLng = baseLng + (perpLng * offDeg * sign) / (cosLat || 1);
-              candidates.push([[cLat, cLng]]);
+          var candidates = [];
+          for (var r = 0; r < ratios.length; r++) {
+            var pts = [];
+            for (var i = 0; i < ratios[r].length; i++) {
+              var f = ratios[r][i];
+              pts.push([lat1 + dLat * f, lng1 + (dLng * f) / (cosLat || 1)]);
             }
+            candidates.push(pts);
           }
+
+          // 直線上候補でダメな場合のみ、ごく近い微オフセット（±600m）を1組だけ添える
+          var microDeg = 600 / 111320;
+          candidates.push([
+            [lat1 + dLat * 0.5 + perpLat * microDeg, lng1 + (dLng * 0.5 + perpLng * microDeg) / (cosLat || 1)]
+          ]);
           return candidates;
         }
 
@@ -1499,11 +1541,12 @@
 
           var modeLabel = ROUTE_MODE_LABELS[effectiveMode] || '通常';
           var turns = Math.round(countRouteTurns(candidate));
+          var hwSegs = countHighwaySegments(candidate);
           var warn = isHighwayOrTollRoute(candidate);
           routeWarnings[effectiveMode] = warn;
           var tag = (effectiveMode === 'normal' && !warn)
             ? (autoBypassActive ? '自動下道' : '下道優先')
-            : (warn ? '高速/有料含' : modeLabel);
+            : (warn ? ('高速/有料含・乗降' + hwSegs) : modeLabel);
           routeConfirmedLabel = modeLabel + '(' + tag + '/折' + turns + ')';
           refreshHudStatus();
           guideTextEl.textContent =
@@ -1516,12 +1559,16 @@
           }
         }
 
-        function isImprovedBypassRoute(candidate, baselineMeters) {
+        function isImprovedBypassRoute(candidate, baseMeters, baseSegments) {
           if (!candidate) return false;
           var meters = getHighwayMeters(candidate);
+          var segs = countHighwaySegments(candidate);
           if (meters < HIGHWAY_THRESHOLD_METERS) return true;
-          if (typeof baselineMeters === 'number' && baselineMeters > 0) {
-            return meters < baselineMeters * 0.5;
+          if (typeof baseSegments === 'number' && segs < baseSegments && meters <= (baseMeters || meters) * 1.15) {
+            return true;
+          }
+          if (typeof baseMeters === 'number' && baseMeters > 0 && meters < baseMeters * 0.5 && segs <= (baseSegments || segs)) {
+            return true;
           }
           return false;
         }
@@ -1529,26 +1576,31 @@
         function finalizeRouteChoices(isReroute) {
           var currentNormal = routeCandidates.normal;
           var currentMeters = currentNormal ? getHighwayMeters(currentNormal) : null;
+          var currentSegs = currentNormal ? countHighwaySegments(currentNormal) : null;
 
           if (!isReroute) {
             initialBestRoute = currentNormal;
             bestHighwayMeters = currentMeters;
+            bestHighwaySegments = currentSegs;
             bestAutoBypassRoute = null;
             bestAutoBypassVias = [];
           } else if (autoBypassActive && currentNormal) {
-            if (isImprovedBypassRoute(currentNormal, bestHighwayMeters)) {
-              if (bestHighwayMeters === null || (typeof currentMeters === 'number' && currentMeters < bestHighwayMeters)) {
+            if (isImprovedBypassRoute(currentNormal, bestHighwayMeters, bestHighwaySegments)) {
+              var better = false;
+              if (bestHighwayMeters === null) better = true;
+              else if (typeof currentSegs === 'number' && typeof bestHighwaySegments === 'number' && currentSegs < bestHighwaySegments) better = true;
+              else if (typeof currentMeters === 'number' && currentMeters < bestHighwayMeters) better = true;
+
+              if (better) {
                 bestHighwayMeters = currentMeters;
+                bestHighwaySegments = currentSegs;
                 bestAutoBypassRoute = currentNormal;
                 bestAutoBypassVias = autoViaPoints.slice();
               }
-            } else {
-              // 改善しなかった場合は直前の最善ルートへ戻してループを止める
-              autoBypassQueue = [];
             }
           }
 
-          var needsBypass = currentNormal ? isHighwayOrTollRoute(currentNormal) : false;
+          var needsBypass = currentNormal ? (isHighwayOrTollRoute(currentNormal) || (currentSegs || 0) >= 2) : false;
           if (needsBypass && selectedRouteMode === 'normal' && viaPoints.length === 0) {
             if (!autoBypassQueue.length && autoBypassAttemptCount === 0) {
               autoBypassQueue = buildAutoBypassCandidates();
@@ -1558,7 +1610,7 @@
               autoBypassAttemptCount += 1;
               autoViaPoints = nextAutoVias;
               autoBypassActive = true;
-              setStatus('高速回避の自動経由を探索中 (' + autoBypassAttemptCount + '/' + MAX_AUTO_BYPASS_ATTEMPTS + ')...');
+              setStatus('直線分割で乗降回避中 (' + autoBypassAttemptCount + '/' + MAX_AUTO_BYPASS_ATTEMPTS + ')...');
               isFetchingRoute = false;
               fetchRouteChoices(true, true);
               return;
