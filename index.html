@@ -1,3 +1,4 @@
+HTML
 <!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -605,7 +606,6 @@
         var LONG_DISTANCE_THRESHOLD_METERS = 100000;
         var LONG_DISTANCE_VIEW_METERS = 10000;
         var HISTORY_STORAGE_KEY = 'car_nav_search_history_v1';
-        var LAST_POS_STORAGE_KEY = 'car_nav_last_pos_v1';
         var MAX_HISTORY_ITEMS = 10;
 
         var TURN_APPROACH_LOW_METERS = 250;
@@ -616,7 +616,7 @@
         var DEAD_RECKON_MAX_MS = 60000;
         var DEAD_RECKON_TICK_MS = 1000;
 
-        var WEATHER_INTERVAL_MS = 1800000;
+        var WEATHER_INTERVAL_MS = 1800000; // 30分
 
         var ROUTE_MODE_LABELS = {
           straight: '直進優先',
@@ -642,7 +642,7 @@
           fadeAnimation: false,
           zoomAnimation: false,
           markerZoomAnimation: false
-        }).setView([35.6896, 139.6917], 14);
+        }).setView([34.666, 135.151], 14);
 
         function refreshMapSizeLater() {
           setTimeout(function () {
@@ -787,49 +787,6 @@
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
-        }
-
-        function loadLastPosition() {
-          try {
-            if (!window.localStorage) return null;
-            var raw = window.localStorage.getItem(LAST_POS_STORAGE_KEY);
-            if (!raw) return null;
-            var p = JSON.parse(raw);
-            if (p && typeof p.lat === 'number' && typeof p.lng === 'number' &&
-                !isNaN(p.lat) && !isNaN(p.lng)) {
-              return {
-                pos: [p.lat, p.lng],
-                heading: (typeof p.heading === 'number' && !isNaN(p.heading)) ? p.heading : 0
-              };
-            }
-          } catch (e) {}
-          return null;
-        }
-
-        function saveLastPosition(lat, lng, headingDeg) {
-          try {
-            if (!window.localStorage) return;
-            window.localStorage.setItem(LAST_POS_STORAGE_KEY, JSON.stringify({
-              lat: lat,
-              lng: lng,
-              heading: headingDeg || 0,
-              savedAt: new Date().getTime()
-            }));
-          } catch (e) {}
-        }
-
-        function applyCachedFallbackPosition(reasonText) {
-          var saved = loadLastPosition();
-          if (!saved) return false;
-          currentPos = [saved.pos[0], saved.pos[1]];
-          currentHeadingDeg = saved.heading;
-          updateCarMarker(currentPos, currentHeadingDeg);
-          map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
-          gpsAccuracyText = reasonText || '前回位置を表示';
-          refreshHudStatus();
-          updateDirectInfo();
-          updateWeatherIfNeeded(false);
-          return true;
         }
 
         function loadSearchHistory() {
@@ -1318,7 +1275,7 @@
         function metersToZoom(targetMeters, lat) {
           var refPixels = 180;
           var mpp = targetMeters / refPixels;
-          var cosLat = Math.cos(toRad(lat || 35.6896));
+          var cosLat = Math.cos(toRad(lat || 34.666));
           var z = Math.log((156543.03392 * cosLat) / mpp) / Math.LN2;
           z = Math.round(z);
           if (z < 8) z = 8;
@@ -1370,6 +1327,8 @@
           var zoom = map ? map.getZoom() : 16;
           var displayCoords = simplifyRouteForZoom(activeRouteCoordsFull, zoom);
           var color = '#00e676';
+          if (activeRouteMode === 'distance') color = '#ffd54f';
+          else if (activeRouteMode === 'wide') color = '#ff80ab';
           var weight = zoom >= 15 ? 6 : 4;
 
           if (!activeRouteLine) {
@@ -2111,8 +2070,6 @@
             currentHeadingDeg = calcHeadingDeg(prevPos[0], prevPos[1], currentPos[0], currentPos[1]);
           }
 
-          saveLastPosition(currentPos[0], currentPos[1], currentHeadingDeg);
-
           updateCarMarker(currentPos, currentHeadingDeg);
           updateBearingLine();
 
@@ -2148,11 +2105,7 @@
           watchId = navigator.geolocation.watchPosition(onPosition, function (err) {
             var code = err && err.code;
             gpsAccuracyText = code === 1 ? '位置情報未許可' : (code === 3 ? '測位タイムアウト' : '測位エラー');
-            if (!currentPos) {
-              applyCachedFallbackPosition(code === 1 ? '未許可/前回位置' : 'GPS待受/前回位置');
-            } else {
-              refreshHudStatus();
-            }
+            refreshHudStatus();
             updateLocButtonState();
             if (navActive && routeLatLngs && routeLatLngs.length >= 2 && lastFixTimeMs > 0) {
               startDeadReckoningWatch();
@@ -2174,11 +2127,7 @@
 
         function ensureTracking(announceStart) {
           unlockAudio();
-          if (!navigator.geolocation) {
-            applyCachedFallbackPosition('GPS非対応/前回位置');
-            if (!currentPos) { gpsAccuracyText = 'GPS非対応'; refreshHudStatus(); }
-            return;
-          }
+          if (!navigator.geolocation) { gpsAccuracyText = 'GPS非対応'; refreshHudStatus(); return; }
           followMode = true;
           requestWakeLock();
 
@@ -2244,9 +2193,6 @@
 
         loadSearchHistory();
         updateRouteButtonState();
-        applyCachedFallbackPosition('前回位置を表示中');
-        followMode = true;
-        ensureTracking(false);
 
         routeBtn.addEventListener('click', function () {
           unlockAudio();
@@ -2371,7 +2317,7 @@
               autoZoomActive = false;
               savedZoomBeforeTurn = null;
             }
-          }, false);
+          }, { passive: true });
         }
       });
     })();
