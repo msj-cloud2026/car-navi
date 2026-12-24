@@ -16,6 +16,7 @@ var map=L.map('map',{fadeAnimation:false,zoomAnimation:false,markerZoomAnimation
 var tile=L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png',{attribution:'地理院タイル',maxZoom:18}).addTo(map);
 var current=null,dest=null,destName='',via=[],pending=null,car=null,destMarker=null,viaMarkers=[],routeLine=null,dragLine=null,routeCoords=[],routes=[],route=null,steps=[],mode='straight',nav=false,follow=false,dragged=false,watchId=null,lastRouteTime=0,requestId=0,history=[],lastWeather=0;
 var el=function(id){return document.getElementById(id);};
+var savedPlaces={};try{savedPlaces=JSON.parse(localStorage.getItem('car_nav_places_v1')||'{}')||{};}catch(e){savedPlaces={};}
 var labels={straight:'直進優先',distance:'距離優先',wide:'広路優先'};
 function status(t){el('status').textContent=t;}function guide(t){el('guide').textContent=t;}
 function rad(x){return x*Math.PI/180;}function distance(a,b){if(!a||!b)return 0;var d1=rad(b[0]-a[0]),d2=rad(b[1]-a[1]),v=Math.sin(d1/2)*Math.sin(d1/2)+Math.cos(rad(a[0]))*Math.cos(rad(b[0]))*Math.sin(d2/2)*Math.sin(d2/2);return 6371000*2*Math.atan2(Math.sqrt(v),Math.sqrt(Math.max(0,1-v)));}
@@ -25,7 +26,7 @@ function resetDrag(){dragged=false;updateDrag();}
 function updateDistance(){if(!dest||!current){el('distSummary').textContent='直線 -- km / 残 -- km';return;}var rem=route&&nav?route.distance:distance(current,dest);el('distSummary').textContent='直線 '+fmt(distance(current,dest))+' / 残 '+fmt(rem);}
 function updateDest(){el('destInfo').textContent=dest?'目的地: '+destName+(via.length?' / 経由'+via.length+'件':''):'目的地: 未設定';updateDistance();}
 function removeRoute(){if(routeLine){map.removeLayer(routeLine);routeLine=null;}route=null;routeCoords=[];steps=[];routes=[];}
-function setDestination(p,name){dest=p;destName=name||'地図指定';pending=null;if(destMarker)map.removeLayer(destMarker);destMarker=L.circleMarker(p,{radius:9,color:'#fff',weight:3,fillColor:'#e53935',fillOpacity:1}).addTo(map);removeRoute();nav=false;follow=false;updateDest();map.setView(p,16,{animate:false});guide('目的地を設定。「ルート」でナビ開始');}
+function setDestination(p,name){dest=p;destName=name||'地図指定';pending=null;if(destMarker)map.removeLayer(destMarker);destMarker=L.circleMarker(p,{radius:9,color:'#fff',weight:3,fillColor:'#e53935',fillOpacity:1}).addTo(map);removeRoute();nav=false;follow=false;updateDest();map.setView(p,16,{animate:false});guide('目的地を設定。「ルート」でナビ開始');if(name&&name.indexOf('地図 ')!==0){savedPlaces[name]=p;try{localStorage.setItem('car_nav_places_v1',JSON.stringify(savedPlaces));}catch(e){}}}
 function updateCar(){if(!current)return;if(!car){car=L.marker(current,{icon:L.divIcon({className:'',html:'<div class="car">▲</div>',iconSize:[32,32],iconAnchor:[16,16]})}).addTo(map);}else car.setLatLng(current);updateDrag();updateDistance();}
 function xhr(url,cb,fail){var x=new XMLHttpRequest();x.open('GET',url,true);x.timeout=14000;x.onreadystatechange=function(){if(x.readyState!==4)return;if(x.status>=200&&x.status<300){try{cb(JSON.parse(x.responseText));}catch(e){fail('解析エラー');}}else fail('HTTP '+x.status);};x.onerror=function(){fail('通信エラー');};x.ontimeout=function(){fail('タイムアウト');};x.send();}
 function turns(r){var n=0,i,j,ss,m;for(i=0;i<(r.legs||[]).length;i++){ss=r.legs[i].steps||[];for(j=0;j<ss.length;j++){m=(ss[j].maneuver||{}).modifier;if(m==='left'||m==='right'||m==='sharp left'||m==='sharp right'||m==='uturn')n++;else if(m==='slight left'||m==='slight right')n+=.5;}}return n;}
@@ -39,11 +40,36 @@ function gps(){if(!navigator.geolocation){status('GPS非対応');return;}follow=
 function updateWeather(){var now=new Date().getTime();if(!current||now-lastWeather<1800000)return;lastWeather=now;xhr('https://api.open-meteo.com/v1/forecast?latitude='+current[0].toFixed(3)+'&longitude='+current[1].toFixed(3)+'&current=temperature_2m,weather_code',function(d){if(d.current)el('weather').textContent='天気 '+Math.round(d.current.temperature_2m)+'℃';},function(){});}
 function saveHistory(q){var a=[q],i;for(i=0;i<history.length;i++)if(history[i]!==q&&a.length<10)a.push(history[i]);history=a;try{localStorage.setItem('car_nav_search_history_v1',JSON.stringify(a));}catch(e){}}
 try{history=JSON.parse(localStorage.getItem('car_nav_search_history_v1')||'[]');if(!history||!history.length)history=[];}catch(e){history=[];}
-function search(q){if(!q)return;saveHistory(q);el('candidates').innerHTML='';guide('検索中: '+q);xhr('https://msearch.gsi.go.jp/address-search/AddressSearch?q='+encodeURIComponent(q),function(d){if(!d||!d.length){guide('検索結果なし');return;}var box=el('candidates'),i;box.innerHTML='';for(i=0;i<Math.min(5,d.length);i++){(function(item){var b=document.createElement('button');b.type='button';b.textContent=(item.properties&&item.properties.title)||q;b.onclick=function(){var p=item.geometry.coordinates;setDestination([p[1],p[0]],b.textContent);el('popup').style.display='none';};box.appendChild(b);})(d[i]);}guide('候補を選択してください');},function(err){guide('検索失敗: '+err);});}
+function normalizeQuery(q){return q.replace(/^[\s　]+|[\s　]+$/g,'').replace(/[０-９]/g,function(c){return String.fromCharCode(c.charCodeAt(0)-65248);}).replace(/[－ー―−]/g,'-').replace(/(丁目|番地|番|号)/g,'-').replace(/-+/g,'-').replace(/-$/,'');}
+function search(q){
+ q=normalizeQuery(q);if(!q)return;
+ saveHistory(q);el('history').innerHTML='';el('candidates').innerHTML='';
+ var queries=[q],i=0,err='';
+ if(!/^(北海道|東京都|大阪府|京都府|.{2,3}県)/.test(q))queries.push('兵庫県'+q);
+ var shorter=q.replace(/-[0-9]+$/,'');if(shorter!==q)queries.push(shorter);
+ function next(){
+  if(i>=queries.length){guide(err?'検索失敗: '+err:'住所が見つかりません');status(err||'検索結果なし');return;}
+  var query=queries[i++];guide('検索中: '+query);
+  xhr('https://msearch.gsi.go.jp/address-search/AddressSearch?q='+encodeURIComponent(query),function(d){
+   if(!d||!d.length){next();return;}
+   var box=el('candidates');box.innerHTML='';var count=0;
+   for(var k=0;k<Math.min(5,d.length);k++){
+    (function(item){var coords=item&&item.geometry&&item.geometry.coordinates;if(!coords||coords.length<2)return;
+     var b=document.createElement('button');b.type='button';b.textContent=(item.properties&&item.properties.title)||query;
+     b.onclick=function(){var pos=[coords[1],coords[0]];savedPlaces[q]=pos;try{localStorage.setItem('car_nav_places_v1',JSON.stringify(savedPlaces));}catch(e){}setDestination(pos,b.textContent);closePop();};
+     box.appendChild(b);count++;
+    })(d[k]);
+   }
+   if(!count){next();return;}
+   el('popup').style.display='block';guide(count+'件の候補から選択してください');
+  },function(reason){err=reason;next();});
+ }
+ next();
+}
 function closePop(){el('popup').style.display='none';el('routePopup').style.display='none';}
 el('locBtn').onclick=function(){closePop();gps();};el('searchBtn').onclick=function(){var e=el('popup');var show=e.style.display!=='block';closePop();e.style.display=show?'block':'none';};el('routeBtn').onclick=function(){var e=el('routePopup');var show=e.style.display!=='block';closePop();e.style.display=show?'block':'none';};el('closeSearch').onclick=closePop;el('closeRoute').onclick=closePop;
 el('searchForm').onsubmit=function(e){if(e.preventDefault)e.preventDefault();search(el('searchInput').value.replace(/^\s+|\s+$/g,''));return false;};
-el('historyBtn').onclick=function(){var box=el('history');box.innerHTML='';for(var i=0;i<history.length;i++){(function(q){var b=document.createElement('button');b.textContent=q;b.type='button';b.onclick=function(){el('searchInput').value=q;search(q);};box.appendChild(b);})(history[i]);}};
+el('historyBtn').onclick=function(){var box=el('history');box.innerHTML='';el('candidates').innerHTML='';if(!history.length){box.textContent='履歴なし';return;}for(var i=0;i<history.length;i++){(function(q){var b=document.createElement('button');b.textContent=q;b.type='button';b.onclick=function(){el('searchInput').value=q;var pos=savedPlaces[q];if(pos&&pos.length===2){setDestination(pos,q);closePop();}else{search(q);}};box.appendChild(b);})(history[i]);}};
 var choice=el('routeChoices').getElementsByTagName('button');for(var i=0;i<choice.length;i++)choice[i].onclick=function(){start(this.getAttribute('data-mode'));};
 el('viaBtn').onclick=function(){closePop();if(!pending){guide('地図をタップしてから「経由」を押してください');return;}via.push(pending);var m=L.circleMarker(pending,{radius:8,color:'#fff',weight:2,fillColor:'#ff9800',fillOpacity:1}).addTo(map);viaMarkers.push(m);pending=null;updateDest();guide('経由地を追加しました');if(nav)fetchRoute();};
 el('clearBtn').onclick=function(){closePop();++requestId;nav=false;follow=false;dest=null;destName='';via=[];pending=null;removeRoute();if(destMarker){map.removeLayer(destMarker);destMarker=null;}for(var i=0;i<viaMarkers.length;i++)map.removeLayer(viaMarkers[i]);viaMarkers=[];resetDrag();updateDest();guide('「現在地」でGPS取得、「検索」で目的地を指定');status('解除しました');};
