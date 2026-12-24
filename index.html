@@ -291,7 +291,7 @@
       position: absolute;
       left: 10px;
       bottom: 10px;
-      max-width: 62%;
+      max-width: 66%;
       z-index: 900;
       pointer-events: none;
       background: rgba(15, 23, 30, 0.88);
@@ -309,6 +309,13 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+    #panLineDist {
+      font-size: 12px;
+      font-weight: bold;
+      color: #82b1ff;
+      margin-top: 1px;
+      white-space: nowrap;
     }
     #status {
       font-size: 11px;
@@ -476,6 +483,7 @@
   <div id="map">
     <div id="mapHud">
       <div id="distSummary">直線 -- km / 残 -- km</div>
+      <div id="panLineDist" style="display:none;">青線 -- m</div>
       <div id="status">待機中</div>
     </div>
     <div id="weatherHud" aria-label="現在地の天気">
@@ -544,7 +552,7 @@
         tileAttribution: '地理院タイル',
         addressSearchUrl: 'https://msearch.gsi.go.jp/address-search/AddressSearch?q={q}',
         reverseGeocodeUrl: 'https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress?lat={lat}&lon={lng}',
-        routeUrlTemplate: 'https://router.project-osrm.org/route/v1/driving/{coords}?overview=full&geometries=geojson&steps=true&alternatives={alternatives}',
+        routeUrlTemplate: 'https://router.project-osrm.org/route/v1/driving/{coords}?overview=full&geometries=geojson&steps=true&alternatives={alternatives}&exclude=motorway',
         routeFallbackUrlTemplate: 'https://router.project-osrm.org/route/v1/driving/{coords}?overview=simplified&geometries=geojson&steps=true&alternatives=false',
         weatherUrlTemplate: 'https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lng}&current=temperature_2m,weather_code&timezone=Asia%2FTokyo'
       };
@@ -690,6 +698,7 @@
         var viaMarkers = [];
         var activeRouteLine = null;
         var bearingLine = null;
+        var panBlueLine = null;
 
         var currentPos = null;
         var viaPoints = [];
@@ -732,6 +741,7 @@
         var gpsRetryTimer = null;
         var lowAccuracyFallbackUsed = false;
         var followMode = false;
+        var userPannedAway = false;
         var navActive = false;
         var pendingRouteAfterGps = false;
         var voiceEnabled = true;
@@ -761,6 +771,7 @@
         var guideTextEl = document.getElementById('guideText');
         var destInfoEl = document.getElementById('destInfo');
         var distSummaryEl = document.getElementById('distSummary');
+        var panLineDistEl = document.getElementById('panLineDist');
         var statusEl = document.getElementById('status');
         var weatherIconEl = document.getElementById('weatherIcon');
         var weatherTextEl = document.getElementById('weatherText');
@@ -791,6 +802,60 @@
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
+        }
+
+        function toRad(d) { return d * Math.PI / 180; }
+        function toDeg(r) { return r * 180 / Math.PI; }
+
+        function calcDistance(lat1, lng1, lat2, lng2) {
+          var R = 6371000;
+          var dLat = toRad(lat2 - lat1);
+          var dLng = toRad(lng2 - lng1);
+          var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+            Math.sin(dLng / 2) * Math.sin(dLng / 2);
+          return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        }
+
+        function clearPanBlueLine() {
+          if (panBlueLine) {
+            map.removeLayer(panBlueLine);
+            panBlueLine = null;
+          }
+          if (panLineDistEl) {
+            panLineDistEl.style.display = 'none';
+            panLineDistEl.textContent = '青線 -- m';
+          }
+        }
+
+        function updatePanBlueLine() {
+          if (!userPannedAway || !currentPos || !map) {
+            clearPanBlueLine();
+            return;
+          }
+          var center = map.getCenter();
+          var target = [center.lat, center.lng];
+          var distM = Math.round(calcDistance(currentPos[0], currentPos[1], target[0], target[1]));
+          if (distM < 15) {
+            clearPanBlueLine();
+            return;
+          }
+          var pts = [currentPos, target];
+          if (!panBlueLine) {
+            panBlueLine = L.polyline(pts, {
+              color: '#2979ff',
+              weight: 3,
+              opacity: 0.92,
+              dashArray: '8,6',
+              interactive: false
+            }).addTo(map);
+          } else {
+            panBlueLine.setLatLngs(pts);
+          }
+          if (panLineDistEl) {
+            panLineDistEl.textContent = '青線 ' + distM + ' m';
+            panLineDistEl.style.display = 'block';
+          }
         }
 
         function loadLastPosition() {
@@ -1100,19 +1165,6 @@
           return parts.join('-');
         }
 
-        function toRad(d) { return d * Math.PI / 180; }
-        function toDeg(r) { return r * 180 / Math.PI; }
-
-        function calcDistance(lat1, lng1, lat2, lng2) {
-          var R = 6371000;
-          var dLat = toRad(lat2 - lat1);
-          var dLng = toRad(lng2 - lng1);
-          var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-            Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
-            Math.sin(dLng / 2) * Math.sin(dLng / 2);
-          return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-        }
-
         function bearingToText(brng) {
           var dirs = ['北', '北東', '東', '南東', '南', '南西', '西', '北西'];
           return dirs[Math.round((((brng % 360) + 360) % 360) / 45) % 8];
@@ -1278,6 +1330,8 @@
           updateBearingLine();
           if (followMode && !autoZoomActive) {
             map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
+          } else {
+            updatePanBlueLine();
           }
 
           var sec = Math.round((now - deadReckonStartedMs) / 1000);
@@ -1984,18 +2038,16 @@
 
           navActive = true;
           followMode = !!currentPos;
+          userPannedAway = false;
+          clearPanBlueLine();
           autoZoomActive = false;
           savedZoomBeforeTurn = null;
           updateBearingLine();
 
           if (currentPos) {
             map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
-            if (mode !== 'distance' && (routeCandidates[mode] || cachedRoutes.length)) {
-              applySelectedRoute(mode, announce);
-            } else {
-              fetchRouteChoices(true, false);
-              if (announce) speak(ROUTE_MODE_LABELS[selectedRouteMode] + 'ルートを検索します');
-            }
+            fetchRouteChoices(true, false);
+            if (announce) speak(ROUTE_MODE_LABELS[selectedRouteMode] + 'ルートを検索します');
           } else {
             pendingRouteAfterGps = true;
             guideTextEl.textContent = 'GPS取得中... 自車位置に戻り案内を開始します';
@@ -2008,6 +2060,8 @@
           lastFixTimeMs = 0;
           navActive = false;
           pendingRouteAfterGps = false;
+          userPannedAway = false;
+          clearPanBlueLine();
           clearActiveRouteLine();
           updateBearingLine();
           activeRouteCoordsFull = [];
@@ -2075,6 +2129,8 @@
           } else {
             navActive = false;
             followMode = false;
+            userPannedAway = false;
+            clearPanBlueLine();
             updateBearingLine();
             var viewZoom = getDestinationZoom(lat, lng);
             map.setView(destPos, viewZoom, { animate: false });
@@ -2255,6 +2311,8 @@
 
           if (followMode && !autoZoomActive) {
             map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
+          } else if (userPannedAway) {
+            updatePanBlueLine();
           }
           var hText = (typeof c.heading === 'number' && !isNaN(c.heading)) ? ' ' + bearingToText(c.heading) : '';
           gpsAccuracyText = '精度±' + acc + 'm' + hText;
@@ -2266,6 +2324,8 @@
 
           if (destPos && (pendingRouteAfterGps || (!hadPos && navActive && !routeLatLngs.length))) {
             followMode = true;
+            userPannedAway = false;
+            clearPanBlueLine();
             fetchRouteChoices(true, false);
             if (navActive) speak(ROUTE_MODE_LABELS[selectedRouteMode] + 'ルートで案内を開始します');
           } else if (navActive && destPos && !routeLatLngs.length) {
@@ -2317,6 +2377,8 @@
             return;
           }
           followMode = true;
+          userPannedAway = false;
+          clearPanBlueLine();
           requestWakeLock();
 
           if (!currentPos && navigator.geolocation.getCurrentPosition) {
@@ -2348,6 +2410,8 @@
           hideSearchCandidates();
           navActive = false;
           pendingRouteAfterGps = false;
+          userPannedAway = false;
+          clearPanBlueLine();
           autoZoomActive = false;
           savedZoomBeforeTurn = null;
           routeConfirmedLabel = '';
@@ -2409,6 +2473,8 @@
           closeRoutePopup();
           hideSearchCandidates();
           followMode = true;
+          userPannedAway = false;
+          clearPanBlueLine();
           autoZoomActive = false;
           savedZoomBeforeTurn = null;
           ensureTracking(watchId === null);
@@ -2448,6 +2514,14 @@
         map.on('zoomend', function () {
           if (activeRouteCoordsFull && activeRouteCoordsFull.length >= 2) {
             renderActiveRoutePolyline();
+          }
+          if (userPannedAway) {
+            updatePanBlueLine();
+          }
+        });
+        map.on('move', function () {
+          if (userPannedAway) {
+            updatePanBlueLine();
           }
         });
         map.on('click', function (e) {
@@ -2490,9 +2564,11 @@
           closeRoutePopup();
           hideSearchCandidates();
           followMode = false;
+          userPannedAway = true;
           pendingRouteAfterGps = false;
           autoZoomActive = false;
           savedZoomBeforeTurn = null;
+          updatePanBlueLine();
         }
 
         map.on('dragstart', releaseFollowMode);
@@ -2504,9 +2580,11 @@
           mapEl.addEventListener('touchstart', function () {
             if (followMode || pendingRouteAfterGps) {
               followMode = false;
+              userPannedAway = true;
               pendingRouteAfterGps = false;
               autoZoomActive = false;
               savedZoomBeforeTurn = null;
+              updatePanBlueLine();
             }
           }, false);
         }
