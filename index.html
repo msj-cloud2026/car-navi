@@ -604,6 +604,9 @@
         var DEFAULT_PREFECTURE = '兵庫県';
         var LONG_DISTANCE_THRESHOLD_METERS = 100000;
         var LONG_DISTANCE_VIEW_METERS = 10000;
+        var DISTANCE_SPLIT_MAX_METERS = 30000;
+        var DISTANCE_SPLIT_STEP_METERS = 3000;
+        var DISTANCE_SPLIT_MAX_POINTS = 6;
         var HISTORY_STORAGE_KEY = 'car_nav_search_history_v1';
         var LAST_POS_STORAGE_KEY = 'car_nav_last_pos_v1';
         var MAX_HISTORY_ITEMS = 10;
@@ -1517,7 +1520,7 @@
               if (onResolved) onResolved('');
               return;
             }
-            var code = String(res.muniCd);
+            var code = ('0' + String(res.muniCd)).slice(-5);
             var lv01Nm = trimText(res.lv01Nm || '');
             var pref = PREF_MAP[code.slice(0, 2)] || '';
             var addr = trimText(pref + lv01Nm);
@@ -1634,12 +1637,24 @@
           return turns;
         }
 
+        function hasBacktrackStep(route) {
+          var legs = (route && route.legs) || [];
+          for (var i = 0; i < legs.length; i++) {
+            var steps = legs[i].steps || [];
+            for (var j = 0; j < steps.length; j++) {
+              var m = steps[j].maneuver || {};
+              if (m.modifier === 'uturn') return true;
+            }
+          }
+          return false;
+        }
+
         function pickStraightestRoute(routes) {
           if (!routes || !routes.length) return null;
           var best = routes[0];
-          var bestScore = countRouteTurns(routes[0]);
+          var bestScore = countRouteTurns(routes[0]) + (hasBacktrackStep(routes[0]) ? 100 : 0);
           for (var i = 1; i < routes.length; i++) {
-            var score = countRouteTurns(routes[i]);
+            var score = countRouteTurns(routes[i]) + (hasBacktrackStep(routes[i]) ? 100 : 0);
             if (score < bestScore) {
               bestScore = score;
               best = routes[i];
@@ -1651,11 +1666,13 @@
         function pickShortestRoute(routes) {
           if (!routes || !routes.length) return null;
           var best = routes[0];
-          var bestDist = (typeof routes[0].distance === 'number') ? routes[0].distance : 999999999;
+          var bestScore = (typeof routes[0].distance === 'number' ? routes[0].distance : 999999999) +
+            (hasBacktrackStep(routes[0]) ? 50000 : 0);
           for (var i = 1; i < routes.length; i++) {
-            var d = (typeof routes[i].distance === 'number') ? routes[i].distance : 999999999;
-            if (d < bestDist) {
-              bestDist = d;
+            var d = (typeof routes[i].distance === 'number' ? routes[i].distance : 999999999);
+            var s = d + (hasBacktrackStep(routes[i]) ? 50000 : 0);
+            if (s < bestScore) {
+              bestScore = s;
               best = routes[i];
             }
           }
@@ -1665,27 +1682,34 @@
         function scoreRoadWidthApprox(route) {
           var score = 0;
           var legs = (route && route.legs) || [];
-          var wideKeywords = ['国道', 'バイパス', '産業道路', '環状', '幹線', 'route ', 'highway'];
+          var wideKeywords = [
+            '国道', 'バイパス', '産業道路', '環状', '幹線', '号線',
+            'route ', 'highway', 'motorway', 'trunk'
+          ];
           for (var i = 0; i < legs.length; i++) {
             var steps = legs[i].steps || [];
             for (var j = 0; j < steps.length; j++) {
               var st = steps[j];
+              var m = st.maneuver || {};
               var name = String(st.name || '').toLowerCase();
               var dist = st.distance || 0;
               var dur = st.duration || 0;
               var avgKmh = dur > 0 ? (dist / dur) * 3.6 : 0;
 
+              if (m.modifier === 'uturn') score -= 40;
+
               for (var k = 0; k < wideKeywords.length; k++) {
                 if (name.indexOf(wideKeywords[k]) !== -1) {
-                  score += 5;
+                  score += 12;
                   break;
                 }
               }
-              if (dist >= 800 && avgKmh >= 35) score += 2;
-              if (dist < 120) score -= 1;
+              if (dist >= 1500 && avgKmh >= 45) score += 8;
+              else if (dist >= 800 && avgKmh >= 35) score += 4;
+              if (dist < 150) score -= 3;
             }
           }
-          score -= countRouteTurns(route) * 2;
+          score -= countRouteTurns(route) * 3;
           return score;
         }
 
@@ -1746,10 +1770,50 @@
           }
         }
 
+        function buildLinearSplitPoints(start, end, stepMeters, maxPoints) {
+          var total = calcDistance(start[0], start[1], end[0], end[1]);
+          if (total <= stepMeters * 1.4) return [];
+          var count = Math.floor(total / stepMeters);
+          var pts = [];
+          for (var i = 1; i < count && pts.length < maxPoints; i++) {
+            var t = (i * stepMeters) / total;
+            pts.push([
+              start[0] + (end[0] - start[0]) * t,
+              start[1] + (end[1] - start[1]) * t
+            ]);
+          }
+          return pts;
+        }
+
+        function shouldUseDistance3kmSplit() {
+          if (selectedRouteMode !== 'distance') return false;
+          if (!currentPos || !destPos) return false;
+          return calcDistance(currentPos[0], currentPos[1], destPos[0], destPos[1]) <= DISTANCE_SPLIT_MAX_METERS;
+        }
+
         function buildRouteCoordsParam() {
-          var pts = [currentPos];
-          for (var i = 0; i < viaPoints.length; i++) pts.push(viaPoints[i]);
-          pts.push(destPos);
+          var anchors = [currentPos];
+          for (var i = 0; i < viaPoints.length; i++) anchors.push(viaPoints[i]);
+          anchors.push(destPos);
+
+          var pts = [];
+          var useSplit = shouldUseDistance3kmSplit();
+          for (var a = 0; a < anchors.length; a++) {
+            pts.push(anchors[a]);
+            if (useSplit && a < anchors.length - 1) {
+              var segDist = calcDistance(anchors[a][0], anchors[a][1], anchors[a + 1][0], anchors[a + 1][1]);
+              if (segDist <= DISTANCE_SPLIT_MAX_METERS) {
+                var splits = buildLinearSplitPoints(
+                  anchors[a],
+                  anchors[a + 1],
+                  DISTANCE_SPLIT_STEP_METERS,
+                  DISTANCE_SPLIT_MAX_POINTS
+                );
+                for (var s = 0; s < splits.length; s++) pts.push(splits[s]);
+              }
+            }
+          }
+
           var segs = [];
           for (var j = 0; j < pts.length; j++) {
             segs.push(pts[j][1].toFixed(6) + ',' + pts[j][0].toFixed(6));
@@ -1792,10 +1856,15 @@
           cachedRoutes = [];
           routeCandidates = { straight: null, distance: null, wide: null };
           lastRouteError = '';
-          setStatus((ROUTE_MODE_LABELS[selectedRouteMode] || '直進優先') + 'ルート検索中...');
+          var useSplit = shouldUseDistance3kmSplit();
+          setStatus(
+            (ROUTE_MODE_LABELS[selectedRouteMode] || '直進優先') +
+            (useSplit ? '(3km分割)' : '') +
+            'ルート検索中...'
+          );
 
           var coordsParam = buildRouteCoordsParam();
-          var altParam = viaPoints.length > 0 ? 'false' : 'true';
+          var altParam = (viaPoints.length > 0 || useSplit) ? 'false' : 'true';
           var url = SERVICE_CONFIG.routeUrlTemplate
             .replace('{coords}', coordsParam)
             .replace('{alternatives}', altParam);
@@ -1803,7 +1872,15 @@
           xhrJsonGet(url, 12000, function (d) {
             handleRouteResponse(d, prevFetchTime, isReroute);
           }, function (reason) {
-            var fallbackUrl = SERVICE_CONFIG.routeFallbackUrlTemplate.replace('{coords}', coordsParam);
+            var fallbackCoords = (function () {
+              var pts = [currentPos];
+              for (var i = 0; i < viaPoints.length; i++) pts.push(viaPoints[i]);
+              pts.push(destPos);
+              var segs = [];
+              for (var j = 0; j < pts.length; j++) segs.push(pts[j][1].toFixed(6) + ',' + pts[j][0].toFixed(6));
+              return segs.join(';');
+            })();
+            var fallbackUrl = SERVICE_CONFIG.routeFallbackUrlTemplate.replace('{coords}', fallbackCoords);
             xhrJsonGet(fallbackUrl, 12000, function (d2) {
               handleRouteResponse(d2, prevFetchTime, isReroute);
             }, function () {
@@ -1853,7 +1930,7 @@
 
           if (currentPos) {
             map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
-            if (routeCandidates[mode] || cachedRoutes.length) {
+            if (mode !== 'distance' && (routeCandidates[mode] || cachedRoutes.length)) {
               applySelectedRoute(mode, announce);
             } else {
               fetchRouteChoices(true, false);
@@ -2378,3 +2455,4 @@
   </script>
 </body>
 </html>
+```[cite: 1]
