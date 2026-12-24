@@ -1,4 +1,4 @@
-!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
@@ -306,7 +306,7 @@
       display: none;
       font-size: 12px;
       font-weight: bold;
-      color: #40c4ff;
+      color: #29b6f6;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -701,6 +701,11 @@
         var activeRouteLine = null;
         var bearingLine = null;
         var centerDashLine = null;
+        var centerDashRafId = null;
+
+        var searchPreviewPos = null;
+        var searchPreviewLabel = '';
+        var searchPreviewMarker = null;
 
         var currentPos = null;
         var isCachedPos = false;
@@ -781,6 +786,15 @@
         var weatherTextEl = document.getElementById('weatherText');
         var locBtn = document.getElementById('locBtn');
         var compassNeedleEl = document.getElementById('compassNeedle');
+
+        var passiveSupported = false;
+        try {
+          var passiveOpts = Object.defineProperty({}, 'passive', {
+            get: function () { passiveSupported = true; }
+          });
+          window.addEventListener('testPassive', null, passiveOpts);
+          window.removeEventListener('testPassive', null, passiveOpts);
+        } catch (e) {}
 
         function setStatus(text) { statusEl.textContent = text; }
         function refreshHudStatus() {
@@ -966,6 +980,40 @@
           }
         }
 
+        function clearSearchPreviewMarker() {
+          searchPreviewPos = null;
+          searchPreviewLabel = '';
+          if (searchPreviewMarker) {
+            map.removeLayer(searchPreviewMarker);
+            searchPreviewMarker = null;
+          }
+        }
+
+        function showSearchPreviewPoint(lat, lng, title) {
+          clearSearchPreviewMarker();
+          searchPreviewPos = [lat, lng];
+          searchPreviewLabel = trimText(title) || (lat.toFixed(5) + ', ' + lng.toFixed(5));
+          pendingTapPos = [lat, lng];
+          updateViaButtonState();
+
+          searchPreviewMarker = L.circleMarker([lat, lng], {
+            radius: 10,
+            color: '#ffffff',
+            weight: 3,
+            fillColor: '#00b0ff',
+            fillOpacity: 1
+          }).addTo(map);
+          searchPreviewMarker.bindTooltip('検索: ' + searchPreviewLabel, { permanent: false, direction: 'top' });
+
+          followMode = false;
+          mapMovedByUser = true;
+          try { map.stop(); } catch (e) {}
+          map.setView([lat, lng], map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
+          scheduleCenterDashUpdate();
+          guideTextEl.textContent = searchPreviewLabel + ' を表示。「経由」で経由地追加';
+          setStatus('検索ポイント表示中');
+        }
+
         function updateRouteButtonState() {
           var isOpen = !!(routePopup && routePopup.style.display === 'block');
           if (routeBtn) {
@@ -1042,7 +1090,12 @@
           var item = searchCandidateItems[index];
           if (!item) return;
           hideSearchCandidates();
-          setDestination(item.lat, item.lng, item.title, false);
+          if (navActive && destPos) {
+            showSearchPreviewPoint(item.lat, item.lng, item.title);
+          } else {
+            clearSearchPreviewMarker();
+            setDestination(item.lat, item.lng, item.title, false);
+          }
         }
 
         function renderSearchCandidates() {
@@ -1221,7 +1274,7 @@
 
           if (!centerDashLine) {
             centerDashLine = L.polyline(pts, {
-              color: '#40c4ff',
+              color: '#0277bd',
               weight: 3,
               opacity: 0.95,
               dashArray: '8, 8',
@@ -1229,10 +1282,20 @@
             }).addTo(map);
           } else {
             centerDashLine.setLatLngs(pts);
+            centerDashLine.setStyle({ color: '#0277bd', weight: 3, opacity: 0.95, dashArray: '8, 8' });
           }
 
           centerDistEl.textContent = '中心 ' + formatMeters(distM);
           centerDistEl.style.display = 'block';
+        }
+
+        function scheduleCenterDashUpdate() {
+          if (centerDashRafId) return;
+          var raf = window.requestAnimationFrame || function (cb) { return setTimeout(cb, 16); };
+          centerDashRafId = raf(function () {
+            centerDashRafId = null;
+            updateCenterDashAndHud();
+          });
         }
 
         function applyCachedFallbackPosition(labelSuffix) {
@@ -1243,8 +1306,8 @@
             isCachedPos = true;
             updateCarMarker(currentPos, currentHeadingDeg, true);
             updateBearingLine();
-            updateCenterDashAndHud();
-            if (followMode && !autoZoomActive && !mapMovedByUser) {
+            scheduleCenterDashUpdate();
+            if (followMode && !mapMovedByUser && !autoZoomActive) {
               map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
             }
             gpsAccuracyText = 'キャッシュ位置' + (labelSuffix ? '（' + labelSuffix + '）' : '');
@@ -1357,8 +1420,8 @@
           isDeadReckoning = true;
           updateCarMarker(currentPos, currentHeadingDeg, false);
           updateBearingLine();
-          updateCenterDashAndHud();
-          if (followMode && !autoZoomActive) {
+          scheduleCenterDashUpdate();
+          if (followMode && !mapMovedByUser && !autoZoomActive) {
             map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
           }
 
@@ -1483,13 +1546,13 @@
           autoZoomActive = false;
           var restoreZoom = (typeof savedZoomBeforeTurn === 'number') ? savedZoomBeforeTurn : 16;
           savedZoomBeforeTurn = null;
-          if (currentPos && followMode) {
+          if (currentPos && followMode && !mapMovedByUser) {
             map.setView(currentPos, restoreZoom, { animate: false });
           }
         }
 
         function updateTurnAutoZoom(nearestDist, step) {
-          if (!navActive || !currentPos || !followMode) return;
+          if (!navActive || !currentPos || !followMode || mapMovedByUser) return;
           var isArrive = step && step.maneuver && step.maneuver.type === 'arrive';
           var tier = updateSpeedTier(currentSpeedKmh);
           var approachMeters = (tier === 'high') ? TURN_APPROACH_HIGH_METERS : TURN_APPROACH_LOW_METERS;
@@ -1937,7 +2000,7 @@
           autoZoomActive = false;
           savedZoomBeforeTurn = null;
           updateBearingLine();
-          updateCenterDashAndHud();
+          scheduleCenterDashUpdate();
 
           if (currentPos) {
             map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
@@ -1962,7 +2025,7 @@
           mapMovedByUser = false;
           clearActiveRouteLine();
           updateBearingLine();
-          updateCenterDashAndHud();
+          scheduleCenterDashUpdate();
           activeRouteCoordsFull = [];
           routeLatLngs = [];
           routeSteps = [];
@@ -1977,12 +2040,13 @@
 
         function addViaPointFromPendingTap() {
           if (!pendingTapPos) {
-            guideTextEl.textContent = '先に地図上をタップしてから「経由」を押してください';
+            guideTextEl.textContent = '先に地図上をタップまたは検索してから「経由」を押してください';
             setStatus('経由位置未選択');
             return;
           }
           viaPoints.push([pendingTapPos[0], pendingTapPos[1]]);
           pendingTapPos = null;
+          clearSearchPreviewMarker();
           rebuildViaMarkers();
           updateViaButtonState();
           updateDirectInfo();
@@ -2000,6 +2064,7 @@
         function setDestination(lat, lng, label, autoStartNav) {
           destPos = [lat, lng];
           pendingTapPos = null;
+          clearSearchPreviewMarker();
           updateViaButtonState();
           destLabel = trimText(label) || (lat.toFixed(5) + ', ' + lng.toFixed(5));
           offRouteCount = 0;
@@ -2032,7 +2097,7 @@
             updateBearingLine();
             var viewZoom = getDestinationZoom(lat, lng);
             map.setView(destPos, viewZoom, { animate: false });
-            updateCenterDashAndHud();
+            scheduleCenterDashUpdate();
             if (currentPos && calcDistance(currentPos[0], currentPos[1], lat, lng) >= LONG_DISTANCE_THRESHOLD_METERS) {
               guideTextEl.textContent = '100km超のため約10km縮尺で表示。「ルート」で開始';
             } else {
@@ -2207,9 +2272,9 @@
           saveCachedPosition(currentPos, currentHeadingDeg);
           updateCarMarker(currentPos, currentHeadingDeg, false);
           updateBearingLine();
-          updateCenterDashAndHud();
+          scheduleCenterDashUpdate();
 
-          if (followMode && !autoZoomActive) {
+          if (followMode && !mapMovedByUser && !autoZoomActive) {
             map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
           }
           var hText = (typeof c.heading === 'number' && !isNaN(c.heading)) ? ' ' + bearingToText(c.heading) : '';
@@ -2223,7 +2288,7 @@
           if (destPos && (pendingRouteAfterGps || (!hadRealPos && navActive && !routeLatLngs.length))) {
             followMode = true;
             mapMovedByUser = false;
-            updateCenterDashAndHud();
+            scheduleCenterDashUpdate();
             fetchRouteChoices(true, false);
             if (navActive) speak(ROUTE_MODE_LABELS[selectedRouteMode] + 'ルートで案内を開始します');
           } else if (navActive && destPos && !routeLatLngs.length) {
@@ -2303,6 +2368,7 @@
           closeSearchPopup();
           closeRoutePopup();
           hideSearchCandidates();
+          clearSearchPreviewMarker();
           navActive = false;
           pendingRouteAfterGps = false;
           mapMovedByUser = false;
@@ -2328,7 +2394,7 @@
           offRouteCount = 0;
           clearActiveRouteLine();
           updateBearingLine();
-          updateCenterDashAndHud();
+          scheduleCenterDashUpdate();
           if (destMarker) { map.removeLayer(destMarker); destMarker = null; }
           searchInput.value = '';
           turnArrowEl.textContent = '・';
@@ -2368,7 +2434,7 @@
           mapMovedByUser = false;
           autoZoomActive = false;
           savedZoomBeforeTurn = null;
-          updateCenterDashAndHud();
+          scheduleCenterDashUpdate();
           ensureTracking(watchId === null);
           if (currentPos) {
             map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
@@ -2408,12 +2474,12 @@
             renderActiveRoutePolyline();
           }
           if (mapMovedByUser) {
-            updateCenterDashAndHud();
+            scheduleCenterDashUpdate();
           }
         });
-        map.on('move', function () {
+        map.on('moveend', function () {
           if (mapMovedByUser) {
-            updateCenterDashAndHud();
+            scheduleCenterDashUpdate();
           }
         });
         map.on('click', function (e) {
@@ -2460,7 +2526,8 @@
           pendingRouteAfterGps = false;
           autoZoomActive = false;
           savedZoomBeforeTurn = null;
-          updateCenterDashAndHud();
+          try { map.stop(); } catch (e) {}
+          scheduleCenterDashUpdate();
         }
 
         map.on('dragstart', releaseFollowMode);
@@ -2476,9 +2543,10 @@
               pendingRouteAfterGps = false;
               autoZoomActive = false;
               savedZoomBeforeTurn = null;
-              updateCenterDashAndHud();
+              try { map.stop(); } catch (e) {}
+              scheduleCenterDashUpdate();
             }
-          }, false);
+          }, passiveSupported ? { passive: true } : false);
         }
 
         // 起動時の初期表示：キャッシュがあれば濃いグレーで自車位置中心、なければ東京都庁
