@@ -1672,49 +1672,37 @@
           return count;
         }
 
-        function hasBacktrackStep(route) {
-          return countBacktrackSteps(route) > 0;
-        }
-
         function scoreRoadWidthApprox(route) {
           var score = 0;
           var legs = (route && route.legs) || [];
-          var wideKeywords = [
-            '国道', 'バイパス', '産業道路', '環状', '幹線', '号線',
-            'route ', 'highway', 'motorway', 'trunk'
-          ];
+          var wideKeywords = ['国道', 'バイパス', '産業道路', '環状', '幹線', 'route ', 'highway'];
           for (var i = 0; i < legs.length; i++) {
             var steps = legs[i].steps || [];
             for (var j = 0; j < steps.length; j++) {
               var st = steps[j];
-              var m = st.maneuver || {};
               var name = String(st.name || '').toLowerCase();
               var dist = st.distance || 0;
               var dur = st.duration || 0;
               var avgKmh = dur > 0 ? (dist / dur) * 3.6 : 0;
 
-              if (m.modifier === 'uturn') score -= 40;
-
               for (var k = 0; k < wideKeywords.length; k++) {
                 if (name.indexOf(wideKeywords[k]) !== -1) {
-                  score += 12;
+                  score += 5;
                   break;
                 }
               }
-              if (dist >= 1500 && avgKmh >= 45) score += 8;
-              else if (dist >= 800 && avgKmh >= 35) score += 4;
-              if (dist < 150) score -= 3;
+              if (dist >= 800 && avgKmh >= 35) score += 2;
+              if (dist < 120) score -= 1;
             }
           }
-          score -= countRouteTurns(route) * 3;
+          score -= countRouteTurns(route) * 2;
           return score;
         }
 
-        function scoreDistanceWithRoadBias(route) {
+        function scoreDistanceNoHighwayBias(route) {
           var dist = (typeof route.distance === 'number') ? route.distance : 999999999;
           var bt = countBacktrackSteps(route);
-          var roadScore = scoreRoadWidthApprox(route);
-          return dist + bt * 25000 - roadScore * 250;
+          return dist + bt * 25000;
         }
 
         function pickStraightestRoute(routes) {
@@ -1734,9 +1722,9 @@
         function pickShortestRoute(routes) {
           if (!routes || !routes.length) return null;
           var best = routes[0];
-          var bestScore = scoreDistanceWithRoadBias(routes[0]);
+          var bestScore = scoreDistanceNoHighwayBias(routes[0]);
           for (var i = 1; i < routes.length; i++) {
-            var s = scoreDistanceWithRoadBias(routes[i]);
+            var s = scoreDistanceNoHighwayBias(routes[i]);
             if (s < bestScore) {
               bestScore = s;
               best = routes[i];
