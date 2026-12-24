@@ -711,6 +711,7 @@
         var lastRouteFailTime = 0;
         var lastSpeakTime = 0;
         var isFetchingRoute = false;
+        var splitFallbackTried = false;
         var routeConfirmedLabel = '';
         var gpsAccuracyText = 'GPS未取得';
         var offRouteCount = 0;
@@ -1637,46 +1638,42 @@
           return turns;
         }
 
-        function hasBacktrackStep(route) {
+        function countBacktrackSteps(route) {
           var legs = (route && route.legs) || [];
+          var count = 0;
+          var prevBearing = null;
+
           for (var i = 0; i < legs.length; i++) {
             var steps = legs[i].steps || [];
             for (var j = 0; j < steps.length; j++) {
-              var m = steps[j].maneuver || {};
-              if (m.modifier === 'uturn') return true;
+              var st = steps[j];
+              var m = st.maneuver || {};
+              var loc = m.location;
+              var dist = st.distance || 0;
+
+              if (m.modifier === 'uturn') {
+                count += 1;
+              }
+
+              if (loc && loc.length >= 2 && j + 1 < steps.length) {
+                var nextLoc = steps[j + 1].maneuver && steps[j + 1].maneuver.location;
+                if (nextLoc && nextLoc.length >= 2) {
+                  var brng = calcHeadingDeg(loc[1], loc[0], nextLoc[1], nextLoc[0]);
+                  if (prevBearing !== null && dist > 0 && dist < 400) {
+                    var diff = Math.abs(brng - prevBearing) % 360;
+                    if (diff > 180) diff = 360 - diff;
+                    if (diff >= 155) count += 1;
+                  }
+                  prevBearing = brng;
+                }
+              }
             }
           }
-          return false;
+          return count;
         }
 
-        function pickStraightestRoute(routes) {
-          if (!routes || !routes.length) return null;
-          var best = routes[0];
-          var bestScore = countRouteTurns(routes[0]) + (hasBacktrackStep(routes[0]) ? 100 : 0);
-          for (var i = 1; i < routes.length; i++) {
-            var score = countRouteTurns(routes[i]) + (hasBacktrackStep(routes[i]) ? 100 : 0);
-            if (score < bestScore) {
-              bestScore = score;
-              best = routes[i];
-            }
-          }
-          return best;
-        }
-
-        function pickShortestRoute(routes) {
-          if (!routes || !routes.length) return null;
-          var best = routes[0];
-          var bestScore = (typeof routes[0].distance === 'number' ? routes[0].distance : 999999999) +
-            (hasBacktrackStep(routes[0]) ? 50000 : 0);
-          for (var i = 1; i < routes.length; i++) {
-            var d = (typeof routes[i].distance === 'number' ? routes[i].distance : 999999999);
-            var s = d + (hasBacktrackStep(routes[i]) ? 50000 : 0);
-            if (s < bestScore) {
-              bestScore = s;
-              best = routes[i];
-            }
-          }
-          return best;
+        function hasBacktrackStep(route) {
+          return countBacktrackSteps(route) > 0;
         }
 
         function scoreRoadWidthApprox(route) {
@@ -1711,6 +1708,41 @@
           }
           score -= countRouteTurns(route) * 3;
           return score;
+        }
+
+        function scoreDistanceWithRoadBias(route) {
+          var dist = (typeof route.distance === 'number') ? route.distance : 999999999;
+          var bt = countBacktrackSteps(route);
+          var roadScore = scoreRoadWidthApprox(route);
+          return dist + bt * 25000 - roadScore * 250;
+        }
+
+        function pickStraightestRoute(routes) {
+          if (!routes || !routes.length) return null;
+          var best = routes[0];
+          var bestScore = countRouteTurns(routes[0]) + countBacktrackSteps(routes[0]) * 40;
+          for (var i = 1; i < routes.length; i++) {
+            var score = countRouteTurns(routes[i]) + countBacktrackSteps(routes[i]) * 40;
+            if (score < bestScore) {
+              bestScore = score;
+              best = routes[i];
+            }
+          }
+          return best;
+        }
+
+        function pickShortestRoute(routes) {
+          if (!routes || !routes.length) return null;
+          var best = routes[0];
+          var bestScore = scoreDistanceWithRoadBias(routes[0]);
+          for (var i = 1; i < routes.length; i++) {
+            var s = scoreDistanceWithRoadBias(routes[i]);
+            if (s < bestScore) {
+              bestScore = s;
+              best = routes[i];
+            }
+          }
+          return best;
         }
 
         function pickWidestRoute(routes) {
@@ -1791,6 +1823,17 @@
           return calcDistance(currentPos[0], currentPos[1], destPos[0], destPos[1]) <= DISTANCE_SPLIT_MAX_METERS;
         }
 
+        function buildAnchorCoordsParam() {
+          var pts = [currentPos];
+          for (var i = 0; i < viaPoints.length; i++) pts.push(viaPoints[i]);
+          pts.push(destPos);
+          var segs = [];
+          for (var j = 0; j < pts.length; j++) {
+            segs.push(pts[j][1].toFixed(6) + ',' + pts[j][0].toFixed(6));
+          }
+          return segs.join(';');
+        }
+
         function buildRouteCoordsParam() {
           var anchors = [currentPos];
           for (var i = 0; i < viaPoints.length; i++) anchors.push(viaPoints[i]);
@@ -1821,10 +1864,10 @@
           return segs.join(';');
         }
 
-        function handleRouteResponse(d, prevFetchTime, isReroute) {
-          isFetchingRoute = false;
+        function handleRouteResponse(d, prevFetchTime, isReroute, usedSplit) {
           var routes = (d && d.routes) ? d.routes : [];
           if (!routes.length) {
+            isFetchingRoute = false;
             lastRouteError = (d && d.code) ? d.code : 'ルートなし';
             lastRouteFailTime = new Date().getTime();
             lastRouteFetchTime = prevFetchTime;
@@ -1834,6 +1877,41 @@
             updateDistanceSummary();
             return;
           }
+
+          if (usedSplit && selectedRouteMode === 'distance' && !splitFallbackTried) {
+            var candidateBest = pickShortestRoute(routes);
+            var bt = candidateBest ? countBacktrackSteps(candidateBest) : 0;
+            var straightM = (currentPos && destPos) ? calcDistance(currentPos[0], currentPos[1], destPos[0], destPos[1]) : 0;
+            var distM = candidateBest && typeof candidateBest.distance === 'number' ? candidateBest.distance : 0;
+            if (bt >= 3 || (straightM > 0 && distM > straightM * 2.1)) {
+              splitFallbackTried = true;
+              var noSplitUrl = SERVICE_CONFIG.routeUrlTemplate
+                .replace('{coords}', buildAnchorCoordsParam())
+                .replace('{alternatives}', viaPoints.length > 0 ? 'false' : 'true');
+              xhrJsonGet(noSplitUrl, 12000, function (dNoSplit) {
+                var altRoutes = (dNoSplit && dNoSplit.routes) ? dNoSplit.routes : [];
+                var altBest = altRoutes.length ? pickShortestRoute(altRoutes) : null;
+                if (altBest && countBacktrackSteps(altBest) < bt) {
+                  handleRouteResponse(dNoSplit, prevFetchTime, isReroute, false);
+                  return;
+                }
+                isFetchingRoute = false;
+                cachedRoutes = routes;
+                buildRouteCandidatesFromCache(routes);
+                lastRouteFailTime = 0;
+                applySelectedRoute(selectedRouteMode, !isReroute);
+              }, function () {
+                isFetchingRoute = false;
+                cachedRoutes = routes;
+                buildRouteCandidatesFromCache(routes);
+                lastRouteFailTime = 0;
+                applySelectedRoute(selectedRouteMode, !isReroute);
+              }, 0);
+              return;
+            }
+          }
+
+          isFetchingRoute = false;
           cachedRoutes = routes;
           buildRouteCandidatesFromCache(routes);
           lastRouteFailTime = 0;
@@ -1851,6 +1929,7 @@
           var prevFetchTime = lastRouteFetchTime;
           lastRouteFetchTime = now;
           isFetchingRoute = true;
+          splitFallbackTried = false;
           pendingRouteAfterGps = false;
 
           cachedRoutes = [];
@@ -1870,19 +1949,12 @@
             .replace('{alternatives}', altParam);
 
           xhrJsonGet(url, 12000, function (d) {
-            handleRouteResponse(d, prevFetchTime, isReroute);
+            handleRouteResponse(d, prevFetchTime, isReroute, useSplit);
           }, function (reason) {
-            var fallbackCoords = (function () {
-              var pts = [currentPos];
-              for (var i = 0; i < viaPoints.length; i++) pts.push(viaPoints[i]);
-              pts.push(destPos);
-              var segs = [];
-              for (var j = 0; j < pts.length; j++) segs.push(pts[j][1].toFixed(6) + ',' + pts[j][0].toFixed(6));
-              return segs.join(';');
-            })();
+            var fallbackCoords = buildAnchorCoordsParam();
             var fallbackUrl = SERVICE_CONFIG.routeFallbackUrlTemplate.replace('{coords}', fallbackCoords);
             xhrJsonGet(fallbackUrl, 12000, function (d2) {
-              handleRouteResponse(d2, prevFetchTime, isReroute);
+              handleRouteResponse(d2, prevFetchTime, isReroute, false);
             }, function () {
               isFetchingRoute = false;
               lastRouteError = reason || '取得不可';
@@ -2455,4 +2527,3 @@
   </script>
 </body>
 </html>
-```[cite: 1]
