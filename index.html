@@ -606,7 +606,7 @@
         var LONG_DISTANCE_VIEW_METERS = 10000;
         var DISTANCE_SPLIT_MAX_METERS = 30000;
         var DISTANCE_SPLIT_STEP_METERS = 3000;
-        var DISTANCE_SPLIT_MAX_POINTS = 10;
+        var DISTANCE_SPLIT_MAX_POINTS = 6;
         var HISTORY_STORAGE_KEY = 'car_nav_search_history_v1';
         var LAST_POS_STORAGE_KEY = 'car_nav_last_pos_v1';
         var MAX_HISTORY_ITEMS = 10;
@@ -1520,7 +1520,7 @@
               if (onResolved) onResolved('');
               return;
             }
-            var code = String(res.muniCd);
+            var code = ('0' + String(res.muniCd)).slice(-5);
             var lv01Nm = trimText(res.lv01Nm || '');
             var pref = PREF_MAP[code.slice(0, 2)] || '';
             var addr = trimText(pref + lv01Nm);
@@ -1637,12 +1637,24 @@
           return turns;
         }
 
+        function hasBacktrackStep(route) {
+          var legs = (route && route.legs) || [];
+          for (var i = 0; i < legs.length; i++) {
+            var steps = legs[i].steps || [];
+            for (var j = 0; j < steps.length; j++) {
+              var m = steps[j].maneuver || {};
+              if (m.modifier === 'uturn') return true;
+            }
+          }
+          return false;
+        }
+
         function pickStraightestRoute(routes) {
           if (!routes || !routes.length) return null;
           var best = routes[0];
-          var bestScore = countRouteTurns(routes[0]);
+          var bestScore = countRouteTurns(routes[0]) + (hasBacktrackStep(routes[0]) ? 100 : 0);
           for (var i = 1; i < routes.length; i++) {
-            var score = countRouteTurns(routes[i]);
+            var score = countRouteTurns(routes[i]) + (hasBacktrackStep(routes[i]) ? 100 : 0);
             if (score < bestScore) {
               bestScore = score;
               best = routes[i];
@@ -1654,11 +1666,13 @@
         function pickShortestRoute(routes) {
           if (!routes || !routes.length) return null;
           var best = routes[0];
-          var bestDist = (typeof routes[0].distance === 'number') ? routes[0].distance : 999999999;
+          var bestScore = (typeof routes[0].distance === 'number' ? routes[0].distance : 999999999) +
+            (hasBacktrackStep(routes[0]) ? 50000 : 0);
           for (var i = 1; i < routes.length; i++) {
-            var d = (typeof routes[i].distance === 'number') ? routes[i].distance : 999999999;
-            if (d < bestDist) {
-              bestDist = d;
+            var d = (typeof routes[i].distance === 'number' ? routes[i].distance : 999999999);
+            var s = d + (hasBacktrackStep(routes[i]) ? 50000 : 0);
+            if (s < bestScore) {
+              bestScore = s;
               best = routes[i];
             }
           }
@@ -1668,27 +1682,34 @@
         function scoreRoadWidthApprox(route) {
           var score = 0;
           var legs = (route && route.legs) || [];
-          var wideKeywords = ['国道', 'バイパス', '産業道路', '環状', '幹線', 'route ', 'highway'];
+          var wideKeywords = [
+            '国道', 'バイパス', '産業道路', '環状', '幹線', '号線',
+            'route ', 'highway', 'motorway', 'trunk'
+          ];
           for (var i = 0; i < legs.length; i++) {
             var steps = legs[i].steps || [];
             for (var j = 0; j < steps.length; j++) {
               var st = steps[j];
+              var m = st.maneuver || {};
               var name = String(st.name || '').toLowerCase();
               var dist = st.distance || 0;
               var dur = st.duration || 0;
               var avgKmh = dur > 0 ? (dist / dur) * 3.6 : 0;
 
+              if (m.modifier === 'uturn') score -= 40;
+
               for (var k = 0; k < wideKeywords.length; k++) {
                 if (name.indexOf(wideKeywords[k]) !== -1) {
-                  score += 5;
+                  score += 12;
                   break;
                 }
               }
-              if (dist >= 800 && avgKmh >= 35) score += 2;
-              if (dist < 120) score -= 1;
+              if (dist >= 1500 && avgKmh >= 45) score += 8;
+              else if (dist >= 800 && avgKmh >= 35) score += 4;
+              if (dist < 150) score -= 3;
             }
           }
-          score -= countRouteTurns(route) * 2;
+          score -= countRouteTurns(route) * 3;
           return score;
         }
 
@@ -2434,3 +2455,4 @@
   </script>
 </body>
 </html>
+```[cite: 1]
