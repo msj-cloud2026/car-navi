@@ -264,13 +264,28 @@
       background: #37474f;
       color: #ffeb3b;
     }
-    #map {
+    #mapRotator {
       position: absolute;
       top: 66px;
       left: 0;
       right: 0;
       bottom: 66px;
+      overflow: hidden;
+      background: #111;
+    }
+    #map {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 320px;
+      height: 320px;
+      margin-left: -160px;
+      margin-top: -160px;
       background: #222;
+      -webkit-transform: translateZ(0) rotate(0deg);
+      transform: translateZ(0) rotate(0deg);
+      -webkit-transform-origin: 50% 50%;
+      transform-origin: 50% 50%;
     }
     .car-marker-wrap {
       width: 32px;
@@ -367,11 +382,17 @@
       border: 2px solid #cfd8dc;
       box-sizing: border-box;
       z-index: 900;
-      pointer-events: none;
+      pointer-events: auto;
+      cursor: pointer;
       text-align: center;
       line-height: 1.05;
       padding-top: 5px;
       box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+      -webkit-tap-highlight-color: rgba(255, 255, 255, 0.25);
+    }
+    #compass.rot90-mode {
+      border-color: #4fc3f7;
+      background: rgba(1, 87, 155, 0.92);
     }
     #compassNeedle {
       display: block;
@@ -385,7 +406,7 @@
     }
     #compassLabel {
       display: block;
-      font-size: 15px;
+      font-size: 14px;
       font-weight: 900;
       color: #ffffff;
       margin-top: 1px;
@@ -447,7 +468,7 @@
 
     @media screen and (orientation: landscape) and (max-height: 540px) {
       #topBar { right: 84px; }
-      #map { bottom: 0; right: 84px; }
+      #mapRotator { bottom: 0; right: 84px; }
       #searchCandidates { right: 92px; }
       #searchPopup, #routePopup { bottom: 10px; right: 94px; }
       #panel {
@@ -483,7 +504,9 @@
 
   <div id="searchCandidates" role="listbox" aria-label="検索結果候補"></div>
 
-  <div id="map">
+  <div id="mapRotator">
+    <div id="map"></div>
+
     <div id="mapHud">
       <div id="centerDist">中心 -- m</div>
       <div id="distSummary">直線 -- km / 残 -- km</div>
@@ -493,7 +516,7 @@
       <span id="weatherIcon">・</span>
       <span id="weatherText">--℃</span>
     </div>
-    <div id="compass" aria-label="方位 北">
+    <div id="compass" role="button" tabindex="0" aria-label="方位 北固定モード（タップで90度回転）">
       <span id="compassNeedle">▲</span>
       <span id="compassLabel">N</span>
     </div>
@@ -609,7 +632,7 @@
 
       loadLeafletWithFallback(function () {
         var L = window.L;
-        var DEFAULT_CENTER = [35.6896, 139.6917]; // 東京都庁
+        var DEFAULT_CENTER = [35.6896, 139.6917];
         var OFF_ROUTE_METERS = 80;
         var ROUTE_COOLDOWN_MS = 60000;
         var ROUTE_RETRY_COOLDOWN_MS = 12000;
@@ -628,7 +651,8 @@
         var DEAD_RECKON_MAX_MS = 60000;
         var DEAD_RECKON_TICK_MS = 1000;
 
-        var WEATHER_INTERVAL_MS = 1800000; // 30分
+        var WEATHER_INTERVAL_MS = 1800000;
+        var MAP_ROTATION_INTERVAL_MS = 60000;
 
         var ROUTE_MODE_LABELS = {
           straight: '直進優先',
@@ -649,6 +673,29 @@
           '46': '鹿児島県', '47': '沖縄県'
         };
 
+        var mapRotatorEl = document.getElementById('mapRotator');
+        var mapEl = document.getElementById('map');
+        var compassEl = document.getElementById('compass');
+        var compassNeedleEl = document.getElementById('compassNeedle');
+        var compassLabelEl = document.getElementById('compassLabel');
+
+        var rotate90Enabled = false;
+        var mapRotationDeg = 0;
+        var lastRotationApplyMs = 0;
+
+        function syncSquareMapSize() {
+          if (!mapRotatorEl || !mapEl) return;
+          var w = mapRotatorEl.clientWidth || window.innerWidth || 320;
+          var h = mapRotatorEl.clientHeight || window.innerHeight || 320;
+          var side = Math.min(w, h);
+          if (side < 160) side = 160;
+          mapEl.style.width = side + 'px';
+          mapEl.style.height = side + 'px';
+          mapEl.style.marginLeft = (-side / 2) + 'px';
+          mapEl.style.marginTop = (-side / 2) + 'px';
+        }
+        syncSquareMapSize();
+
         var map = L.map('map', {
           zoomControl: true,
           fadeAnimation: false,
@@ -658,6 +705,7 @@
 
         function refreshMapSizeLater() {
           setTimeout(function () {
+            syncSquareMapSize();
             try { map.invalidateSize(false); } catch (e) {}
           }, 150);
         }
@@ -786,7 +834,6 @@
         var weatherIconEl = document.getElementById('weatherIcon');
         var weatherTextEl = document.getElementById('weatherText');
         var locBtn = document.getElementById('locBtn');
-        var compassNeedleEl = document.getElementById('compassNeedle');
 
         var passiveSupported = false;
         try {
@@ -825,6 +872,101 @@
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
+        }
+
+        function toRad(d) { return d * Math.PI / 180; }
+        function toDeg(r) { return r * 180 / Math.PI; }
+
+        function angleDiffDeg(a, b) {
+          var d = Math.abs(((a - b) % 360) + 360) % 360;
+          return d > 180 ? 360 - d : d;
+        }
+
+        function quantize90(deg) {
+          var norm = ((deg % 360) + 360) % 360;
+          return (Math.round(norm / 90) * 90) % 360;
+        }
+
+        function updateCompassModeUi() {
+          if (!compassEl) return;
+          if (rotate90Enabled) {
+            compassEl.className = 'rot90-mode';
+            compassEl.setAttribute('aria-label', '方位 90度回転モード（タップで北固定）');
+            if (compassLabelEl) compassLabelEl.textContent = '90°';
+          } else {
+            compassEl.className = '';
+            compassEl.setAttribute('aria-label', '方位 北固定モード（タップで90度回転）');
+            if (compassLabelEl) compassLabelEl.textContent = 'N';
+          }
+        }
+
+        function getOffsetCenterForRotation(pos, zoom) {
+          if (!pos || !rotate90Enabled || mapRotationDeg === 0) return pos;
+          var h = (mapRotatorEl && mapRotatorEl.clientHeight) ? mapRotatorEl.clientHeight : (mapEl ? mapEl.clientHeight : 320);
+          var screenShiftY = h / 6;
+          var rad = toRad(mapRotationDeg);
+          var cosR = Math.cos(rad);
+          var sinR = Math.sin(rad);
+          var localDx = screenShiftY * sinR;
+          var localDy = screenShiftY * cosR;
+          var z = (typeof zoom === 'number') ? zoom : map.getZoom();
+          var p = map.project(L.latLng(pos[0], pos[1]), z);
+          var shifted = L.point(p.x - localDx, p.y - localDy);
+          var ll = map.unproject(shifted, z);
+          return [ll.lat, ll.lng];
+        }
+
+        function setMapViewRespectingRotation(pos, zoom) {
+          if (!pos) return;
+          var z = (typeof zoom === 'number') ? zoom : map.getZoom();
+          var targetCenter = (followMode && !mapMovedByUser && rotate90Enabled)
+            ? getOffsetCenterForRotation(pos, z)
+            : pos;
+          map.setView(targetCenter, z, { animate: false });
+        }
+
+        function resetMapRotationImmediate() {
+          mapRotationDeg = 0;
+          lastRotationApplyMs = 0;
+          if (mapEl) {
+            mapEl.style.webkitTransform = 'translateZ(0) rotate(0deg)';
+            mapEl.style.transform = 'translateZ(0) rotate(0deg)';
+          }
+          refreshMapSizeLater();
+          if (currentPos && followMode && !mapMovedByUser) {
+            map.setView(currentPos, map.getZoom(), { animate: false });
+          }
+        }
+
+        function applyMapRotation90(headingDeg, force) {
+          if (!rotate90Enabled) {
+            if (mapRotationDeg !== 0) resetMapRotationImmediate();
+            return;
+          }
+          if (!mapEl || typeof headingDeg !== 'number' || isNaN(headingDeg)) return;
+
+          var now = new Date().getTime();
+          if (!force && lastRotationApplyMs && (now - lastRotationApplyMs < MAP_ROTATION_INTERVAL_MS)) {
+            return;
+          }
+
+          var target = quantize90(headingDeg);
+          var changed = false;
+          if (angleDiffDeg(target, mapRotationDeg) >= 46) {
+            mapRotationDeg = target;
+            var tf = 'translateZ(0) rotate(' + (-mapRotationDeg) + 'deg)';
+            mapEl.style.webkitTransform = tf;
+            mapEl.style.transform = tf;
+            changed = true;
+          }
+          lastRotationApplyMs = now;
+
+          if (changed) {
+            refreshMapSizeLater();
+            if (currentPos && followMode && !mapMovedByUser) {
+              setMapViewRespectingRotation(currentPos, map.getZoom());
+            }
+          }
         }
 
         function loadCachedPosition() {
@@ -1169,9 +1311,6 @@
           return parts.join('-');
         }
 
-        function toRad(d) { return d * Math.PI / 180; }
-        function toDeg(r) { return r * 180 / Math.PI; }
-
         function calcDistance(lat1, lng1, lat2, lng2) {
           var R = 6371000;
           var dLat = toRad(lat2 - lat1);
@@ -1336,7 +1475,7 @@
             updateBearingLine();
             scheduleCenterDashUpdate();
             if (followMode && !mapMovedByUser && !autoZoomActive) {
-              map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
+              setMapViewRespectingRotation(currentPos, map.getZoom() < 15 ? 16 : map.getZoom());
             }
             gpsAccuracyText = 'キャッシュ位置' + (labelSuffix ? '（' + labelSuffix + '）' : '');
           } else {
@@ -1449,8 +1588,9 @@
           updateCarMarker(currentPos, currentHeadingDeg, false);
           updateBearingLine();
           scheduleCenterDashUpdate();
+          applyMapRotation90(currentHeadingDeg, false);
           if (followMode && !mapMovedByUser && !autoZoomActive) {
-            map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
+            setMapViewRespectingRotation(currentPos, map.getZoom() < 15 ? 16 : map.getZoom());
           }
 
           var sec = Math.round((now - deadReckonStartedMs) / 1000);
@@ -1575,7 +1715,7 @@
           var restoreZoom = (typeof savedZoomBeforeTurn === 'number') ? savedZoomBeforeTurn : 16;
           savedZoomBeforeTurn = null;
           if (currentPos && followMode && !mapMovedByUser) {
-            map.setView(currentPos, restoreZoom, { animate: false });
+            setMapViewRespectingRotation(currentPos, restoreZoom);
           }
         }
 
@@ -1594,7 +1734,7 @@
             var targetMeters = (tier === 'high') ? 100 : 50;
             var targetZoom = metersToZoom(targetMeters, currentPos[0]);
             if (map.getZoom() !== targetZoom) {
-              map.setView(currentPos, targetZoom, { animate: false });
+              setMapViewRespectingRotation(currentPos, targetZoom);
             }
           } else if (autoZoomActive && nearestDist > TURN_PASSED_METERS) {
             restoreZoomIfNeeded();
@@ -2031,7 +2171,7 @@
           scheduleCenterDashUpdate();
 
           if (currentPos) {
-            map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
+            setMapViewRespectingRotation(currentPos, map.getZoom() < 15 ? 16 : map.getZoom());
             if (routeCandidates[mode] || cachedRoutes.length) {
               applySelectedRoute(mode, announce);
             } else {
@@ -2060,7 +2200,7 @@
           remainingRouteMeters = null;
           routeConfirmedLabel = '';
           if (currentPos) {
-            map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
+            setMapViewRespectingRotation(currentPos, map.getZoom() < 15 ? 16 : map.getZoom());
           } else {
             ensureTracking(false);
           }
@@ -2301,9 +2441,10 @@
           updateCarMarker(currentPos, currentHeadingDeg, false);
           updateBearingLine();
           scheduleCenterDashUpdate();
+          applyMapRotation90(currentHeadingDeg, false);
 
           if (followMode && !mapMovedByUser && !autoZoomActive) {
-            map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
+            setMapViewRespectingRotation(currentPos, map.getZoom() < 15 ? 16 : map.getZoom());
           }
           var hText = (typeof c.heading === 'number' && !isNaN(c.heading)) ? ' ' + bearingToText(c.heading) : '';
           gpsAccuracyText = '精度±' + acc + 'm' + hText;
@@ -2397,6 +2538,7 @@
           closeRoutePopup();
           hideSearchCandidates();
           clearSearchPreviewMarker();
+          resetMapRotationImmediate();
           navActive = false;
           pendingRouteAfterGps = false;
           mapMovedByUser = false;
@@ -2434,6 +2576,31 @@
 
         loadSearchHistory();
         updateRouteButtonState();
+        updateCompassModeUi();
+
+        if (compassEl) {
+          compassEl.addEventListener('click', function () {
+            unlockAudio();
+            rotate90Enabled = !rotate90Enabled;
+            updateCompassModeUi();
+
+            if (rotate90Enabled) {
+              lastRotationApplyMs = 0;
+              followMode = true;
+              mapMovedByUser = false;
+              applyMapRotation90(currentHeadingDeg, true);
+              if (currentPos) {
+                setMapViewRespectingRotation(currentPos, map.getZoom() < 15 ? 16 : map.getZoom());
+              }
+              guideTextEl.textContent = '方位モード: 90度回転（1分間隔・自車下寄り）';
+              speak('90度回転モードにしました');
+            } else {
+              resetMapRotationImmediate();
+              guideTextEl.textContent = '方位モード: 北固定';
+              speak('北固定モードにしました');
+            }
+          });
+        }
 
         routeBtn.addEventListener('click', function () {
           unlockAudio();
@@ -2465,7 +2632,7 @@
           scheduleCenterDashUpdate();
           ensureTracking(watchId === null);
           if (currentPos) {
-            map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
+            setMapViewRespectingRotation(currentPos, map.getZoom() < 15 ? 16 : map.getZoom());
           }
         });
         searchBtn.addEventListener('click', function () {
@@ -2562,7 +2729,6 @@
         map.on('movestart', function (e) {
           if (e && e.originalEvent) releaseFollowMode();
         });
-        var mapEl = document.getElementById('map');
         if (mapEl) {
           mapEl.addEventListener('touchstart', function () {
             if (followMode || pendingRouteAfterGps) {
@@ -2577,7 +2743,6 @@
           }, passiveSupported ? { passive: true } : false);
         }
 
-        // 起動時の初期表示：キャッシュがあれば濃いグレーで自車位置中心、なければ東京都庁
         var initialCached = loadCachedPosition();
         if (initialCached) {
           currentPos = [initialCached.pos[0], initialCached.pos[1]];
