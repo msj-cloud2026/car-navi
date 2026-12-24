@@ -287,6 +287,24 @@
       -webkit-transform-origin: 50% 50%;
       transform-origin: 50% 50%;
     }
+    /* 地図回転の影響を受けずに + / - を左上へ固定 */
+    #mapRotator .leaflet-top.leaflet-left {
+      position: absolute !important;
+      top: 10px !important;
+      left: 10px !important;
+      right: auto !important;
+      bottom: auto !important;
+      z-index: 950 !important;
+      -webkit-transform: none !important;
+      transform: none !important;
+    }
+    #mapRotator .leaflet-control-zoom {
+      margin: 0 !important;
+      border: 2px solid #455a64;
+      border-radius: 8px;
+      overflow: hidden;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+    }
     .car-marker-wrap {
       width: 32px;
       height: 32px;
@@ -683,6 +701,20 @@
         var mapRotationDeg = 0;
         var lastRotationApplyMs = 0;
 
+        function toRad(d) { return d * Math.PI / 180; }
+        function toDeg(r) { return r * 180 / Math.PI; }
+
+        function syncZoomControlUpright() {
+          if (!mapEl) return;
+          var ctrl = mapEl.querySelector ? mapEl.querySelector('.leaflet-control-zoom') : null;
+          if (!ctrl) return;
+          var val = mapRotationDeg ? ('rotate(' + mapRotationDeg + 'deg)') : 'rotate(0deg)';
+          ctrl.style.webkitTransform = val;
+          ctrl.style.transform = val;
+          ctrl.style.webkitTransformOrigin = '0 0';
+          ctrl.style.transformOrigin = '0 0';
+        }
+
         function syncSquareMapSize() {
           if (!mapRotatorEl || !mapEl) return;
           var w = mapRotatorEl.clientWidth || window.innerWidth || 320;
@@ -702,15 +734,76 @@
           zoomAnimation: false,
           markerZoomAnimation: false
         }).setView(DEFAULT_CENTER, 14);
+        syncZoomControlUpright();
 
         function refreshMapSizeLater() {
           setTimeout(function () {
             syncSquareMapSize();
+            syncZoomControlUpright();
             try { map.invalidateSize(false); } catch (e) {}
           }, 150);
         }
         window.addEventListener('resize', refreshMapSizeLater);
         window.addEventListener('orientationchange', refreshMapSizeLater);
+
+        function rotateScreenDeltaToMap(dx, dy, deg) {
+          var norm = ((deg % 360) + 360) % 360;
+          if (norm === 0) return L.point(dx, dy);
+          var rad = toRad(norm);
+          var cosR = Math.cos(rad);
+          var sinR = Math.sin(rad);
+          return L.point(
+            dx * cosR - dy * sinR,
+            dx * sinR + dy * cosR
+          );
+        }
+
+        function installRotationAwareDragFix() {
+          if (!map || !map.dragging || !map.dragging._draggable) return;
+          var draggable = map.dragging._draggable;
+          var dragOriginStart = null;
+          var lastScreenDelta = L.point(0, 0);
+
+          var origOnDown = draggable._onDown;
+          var origOnMove = draggable._onMove;
+          var origUpdatePosition = draggable._updatePosition;
+
+          draggable._onDown = function (e) {
+            dragOriginStart = null;
+            lastScreenDelta = L.point(0, 0);
+            return origOnDown.call(this, e);
+          };
+
+          draggable._onMove = function (e) {
+            if (!rotate90Enabled || mapRotationDeg === 0) {
+              return origOnMove.call(this, e);
+            }
+            var first = (e.touches && e.touches.length === 1 ? e.touches[0] : e);
+            var clientPoint = L.point(first.clientX, first.clientY);
+            if (!this._moved) {
+              this._startPoint = clientPoint.clone();
+              dragOriginStart = (this._startPos || L.point(0, 0)).clone();
+            }
+            lastScreenDelta = clientPoint.subtract(this._startPoint);
+            var rotatedDelta = rotateScreenDeltaToMap(lastScreenDelta.x, lastScreenDelta.y, mapRotationDeg);
+            this._startPoint = clientPoint.subtract(rotatedDelta);
+            return origOnMove.call(this, e);
+          };
+
+          draggable._updatePosition = function () {
+            if (rotate90Enabled && mapRotationDeg !== 0 && dragOriginStart) {
+              var rotatedDelta = rotateScreenDeltaToMap(lastScreenDelta.x, lastScreenDelta.y, mapRotationDeg);
+              this._newPos = dragOriginStart.add(rotatedDelta);
+            }
+            return origUpdatePosition.call(this);
+          };
+
+          map.on('dragend', function () {
+            dragOriginStart = null;
+            lastScreenDelta = L.point(0, 0);
+          });
+        }
+        installRotationAwareDragFix();
 
         var tileUrls = SERVICE_CONFIG.tileUrls;
         var tileIdx = 0;
@@ -874,9 +967,6 @@
             .replace(/'/g, '&#39;');
         }
 
-        function toRad(d) { return d * Math.PI / 180; }
-        function toDeg(r) { return r * 180 / Math.PI; }
-
         function angleDiffDeg(a, b) {
           var d = Math.abs(((a - b) % 360) + 360) % 360;
           return d > 180 ? 360 - d : d;
@@ -886,6 +976,16 @@
           var norm = ((deg % 360) + 360) % 360;
           return (Math.round(norm / 90) * 90) % 360;
         }
+
+        function syncCompassNeedleWithMapRotation(deg) {
+          if (!compassNeedleEl) return;
+          var rot = (typeof deg === 'number' && !isNaN(deg)) ? deg : mapRotationDeg;
+          var normalized = ((-rot % 360) + 360) % 360;
+          var val = 'rotate(' + normalized + 'deg)';
+          compassNeedleEl.style.webkitTransform = val;
+          compassNeedleEl.style.transform = val;
+        }
+        syncCompassNeedleWithMapRotation(0);
 
         function updateCompassModeUi() {
           if (!compassEl) return;
@@ -932,6 +1032,7 @@
             mapEl.style.webkitTransform = 'translateZ(0) rotate(0deg)';
             mapEl.style.transform = 'translateZ(0) rotate(0deg)';
           }
+          syncCompassNeedleWithMapRotation(0);
           refreshMapSizeLater();
           if (currentPos && followMode && !mapMovedByUser) {
             map.setView(currentPos, map.getZoom(), { animate: false });
@@ -952,7 +1053,7 @@
 
           var target = quantize90(headingDeg);
           var changed = false;
-          if (angleDiffDeg(target, mapRotationDeg) >= 46) {
+          if (force || angleDiffDeg(target, mapRotationDeg) >= 46) {
             mapRotationDeg = target;
             var tf = 'translateZ(0) rotate(' + (-mapRotationDeg) + 'deg)';
             mapEl.style.webkitTransform = tf;
@@ -962,11 +1063,45 @@
           lastRotationApplyMs = now;
 
           if (changed) {
+            syncCompassNeedleWithMapRotation(-mapRotationDeg);
             refreshMapSizeLater();
             if (currentPos && followMode && !mapMovedByUser) {
               setMapViewRespectingRotation(currentPos, map.getZoom());
             }
           }
+        }
+
+        function unrotateMapContainerPoint(containerPoint, deg) {
+          var norm = ((deg % 360) + 360) % 360;
+          if (!norm || !mapEl) return containerPoint;
+          var cx = mapEl.clientWidth / 2;
+          var cy = mapEl.clientHeight / 2;
+          var dx = containerPoint.x - cx;
+          var dy = containerPoint.y - cy;
+          var rad = toRad(norm);
+          var cosR = Math.cos(rad);
+          var sinR = Math.sin(rad);
+          var ux = dx * cosR - dy * sinR + cx;
+          var uy = dx * sinR + dy * cosR + cy;
+          return L.point(ux, uy);
+        }
+
+        function getCorrectedClickLatLng(e) {
+          if (!rotate90Enabled || mapRotationDeg === 0 || !mapEl) {
+            return e.latlng;
+          }
+          var orig = e.originalEvent;
+          if (orig && typeof orig.clientX === 'number' && typeof orig.clientY === 'number') {
+            var rect = mapEl.getBoundingClientRect();
+            var rawPt = L.point(orig.clientX - rect.left, orig.clientY - rect.top);
+            var fixedPt = unrotateMapContainerPoint(rawPt, mapRotationDeg);
+            return map.containerPointToLatLng(fixedPt);
+          }
+          if (e.containerPoint) {
+            var fixedCp = unrotateMapContainerPoint(e.containerPoint, mapRotationDeg);
+            return map.containerPointToLatLng(fixedCp);
+          }
+          return e.latlng;
         }
 
         function loadCachedPosition() {
@@ -1284,14 +1419,6 @@
           locBtn.setAttribute('aria-pressed', isTracking ? 'true' : 'false');
         }
 
-        function setCompassNorthAngle() {
-          if (!compassNeedleEl) return;
-          var val = 'rotate(0deg)';
-          compassNeedleEl.style.webkitTransform = val;
-          compassNeedleEl.style.transform = val;
-        }
-        setCompassNorthAngle();
-
         function normalizeAddress(raw) {
           var s = trimText(raw)
             .replace(/[０-９]/g, function (ch) { return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0); })
@@ -1397,12 +1524,12 @@
           return L.divIcon({
             className: '',
             html:
-              '<div style="width:20px;height:20px;line-height:20px;text-align:center;' +
-              'color:#29b6f6;font-size:18px;font-weight:900;' +
-              'text-shadow:-1px -1px 0 #0f171e,1px -1px 0 #0f171e,-1px 1px 0 #0f171e,1px 1px 0 #0f171e;' +
+              '<div style="width:40px;height:40px;line-height:40px;text-align:center;' +
+              'color:#29b6f6;font-size:36px;font-weight:900;' +
+              'text-shadow:-2px -2px 0 #0f171e,2px -2px 0 #0f171e,-2px 2px 0 #0f171e,2px 2px 0 #0f171e;' +
               'pointer-events:none;">×</div>',
-            iconSize: [20, 20],
-            iconAnchor: [10, 10]
+            iconSize: [40, 40],
+            iconAnchor: [20, 20]
           });
         }
 
@@ -2682,8 +2809,9 @@
           closeRoutePopup();
           hideSearchCandidates();
           unlockAudio();
-          var lat = e.latlng.lat;
-          var lng = e.latlng.lng;
+          var clickedLatLng = getCorrectedClickLatLng(e);
+          var lat = clickedLatLng.lat;
+          var lng = clickedLatLng.lng;
           pendingTapPos = [lat, lng];
           updateViaButtonState();
 
@@ -2761,3 +2889,4 @@
   </script>
 </body>
 </html>
+```[cite: 1]
