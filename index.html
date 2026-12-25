@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="theme-color" content="#1b2631">
-  <title>軽量車載ナビ（候補選択・経由対応・検索履歴・レガシー互換版・診断ログ・仮想ライン・山道回避）</title>
+  <title>軽量車載ナビ（候補選択・経由対応・検索履歴・レガシー互換版・診断ログ・仮想ライン・交差点優先）</title>
   <link id="leafletCss" rel="stylesheet" href="">
   <style>
     html, body {
@@ -522,7 +522,7 @@
     <div id="routeChoiceRow">
       <button id="routeStraightBtn" class="route-choice-btn active" type="button" data-mode="straight">直進優先</button>
       <button id="routeDistanceBtn" class="route-choice-btn" type="button" data-mode="distance">距離優先</button>
-      <button id="routeWideBtn" class="route-choice-btn" type="button" data-mode="wide">広路優先</button>
+      <button id="routeWideBtn" class="route-choice-btn" type="button" data-mode="wide">交差点優先</button>
     </div>
     <div id="routeCloseRow">
       <button id="routeCloseBtn" type="button">閉じる</button>
@@ -650,7 +650,7 @@
         var ROUTE_MODE_LABELS = {
           straight: '直進優先',
           distance: '距離優先',
-          wide: '広路優先'
+          wide: '交差点優先'
         };
 
         var PREF_MAP = {
@@ -2015,102 +2015,41 @@
           return bestPass ? bestPass.route : bestFallback.route;
         }
 
-        function scoreRoadWidthApprox(route) {
-          var score = 0;
+        function countRouteIntersections(route) {
+          var total = 0;
           var legs = (route && route.legs) || [];
-          var wideKeywords = ['国道', 'バイパス', '産業道路', '環状', '幹線', 'route ', 'highway'];
           for (var i = 0; i < legs.length; i++) {
             var steps = legs[i].steps || [];
             for (var j = 0; j < steps.length; j++) {
               var st = steps[j];
-              var name = String(st.name || '').toLowerCase();
-              var dist = st.distance || 0;
-              var dur = st.duration || 0;
-              var avgKmh = dur > 0 ? (dist / dur) * 3.6 : 0;
-
-              for (var k = 0; k < wideKeywords.length; k++) {
-                if (name.indexOf(wideKeywords[k]) !== -1) {
-                  score += 5;
-                  break;
-                }
+              var inters = st && st.intersections;
+              if (inters && inters.length >= 3) {
+                total += (inters.length - 1);
               }
-              if (dist >= 800 && avgKmh >= 35) score += 2;
-              if (dist < 120) score -= 1;
+              var m = (st && st.maneuver) || {};
+              if (m.type === 'turn' || m.type === 'fork') {
+                total += 1;
+              }
             }
           }
-          score -= countRouteTurns(route) * 2;
-          return score;
+          return total;
         }
 
-        function calcRouteWindingPenalty(route) {
-          var coords = (route && route.geometry && route.geometry.coordinates) || [];
-          if (coords.length < 3) return 0;
-
-          var sharpTurns = 0;
-          var totalTurnDeg = 0;
-          var prevBearing = null;
-
-          for (var i = 0; i < coords.length - 1; i++) {
-            var aLat = coords[i][1], aLng = coords[i][0];
-            var bLat = coords[i + 1][1], bLng = coords[i + 1][0];
-            var segLen = calcDistance(aLat, aLng, bLat, bLng);
-            if (segLen < 15) continue;
-
-            var brng = calcHeadingDeg(aLat, aLng, bLat, bLng);
-            if (prevBearing !== null) {
-              var diff = angleDiffDeg(brng, prevBearing);
-              totalTurnDeg += diff;
-              if (diff >= 35) sharpTurns += 1;
-            }
-            prevBearing = brng;
-          }
-
+        function scoreMoreIntersectionsRoute(route) {
+          var count = countRouteIntersections(route);
           var distKm = (route && typeof route.distance === 'number') ? (route.distance / 1000) : 1;
-          var turnDensity = totalTurnDeg / Math.max(distKm, 0.5);
-          return sharpTurns * 1.5 + turnDensity * 0.08;
+          var density = count / Math.max(distKm, 0.5);
+          var minDistKm = (currentPos && destPos) ? (calcDistance(currentPos[0], currentPos[1], destPos[0], destPos[1]) / 1000) : distKm;
+          var detourPenalty = Math.max(0, distKm - minDistKm * 1.5);
+          return count * 2 + density * 10 - detourPenalty;
         }
 
-        function scoreAntiMountainRoute(route) {
-          var base = scoreRoadWidthApprox(route);
-          var winding = calcRouteWindingPenalty(route);
-          var legs = (route && route.legs) || [];
-          var slowPenalty = 0;
-
-          for (var i = 0; i < legs.length; i++) {
-            var steps = legs[i].steps || [];
-            for (var j = 0; j < steps.length; j++) {
-              var st = steps[j];
-              var dist = st.distance || 0;
-              var dur = st.duration || 0;
-              var avgKmh = dur > 0 ? (dist / dur) * 3.6 : 0;
-              if (dist >= 300 && avgKmh > 0 && avgKmh < 28) {
-                slowPenalty += 3;
-              }
-            }
-          }
-          return base - winding - slowPenalty;
-        }
-
-        function pickAntiMountainRoute(routes) {
+        function pickMostIntersectionsRoute(routes) {
           if (!routes || !routes.length) return null;
           var best = routes[0];
-          var bestScore = scoreAntiMountainRoute(routes[0]);
+          var bestScore = scoreMoreIntersectionsRoute(routes[0]);
           for (var i = 1; i < routes.length; i++) {
-            var s = scoreAntiMountainRoute(routes[i]);
-            if (s > bestScore) {
-              bestScore = s;
-              best = routes[i];
-            }
-          }
-          return best;
-        }
-
-        function pickWidestRoute(routes) {
-          if (!routes || !routes.length) return null;
-          var best = routes[0];
-          var bestScore = scoreRoadWidthApprox(routes[0]);
-          for (var i = 1; i < routes.length; i++) {
-            var s = scoreRoadWidthApprox(routes[i]);
+            var s = scoreMoreIntersectionsRoute(routes[i]);
             if (s > bestScore) {
               bestScore = s;
               best = routes[i];
@@ -2122,7 +2061,7 @@
         function buildRouteCandidatesFromCache(routes) {
           routeCandidates.straight = pickStraightestRoute(routes) || routes[0] || null;
           routeCandidates.distance = pickShortestRouteWithinCorridor(routes, currentPos, destPos) || routes[0] || null;
-          routeCandidates.wide = pickAntiMountainRoute(routes) || pickWidestRoute(routes) || routes[0] || null;
+          routeCandidates.wide = pickMostIntersectionsRoute(routes) || routes[0] || null;
         }
 
         function applySelectedRoute(mode, announce) {
@@ -2150,11 +2089,12 @@
 
           var modeLabel = ROUTE_MODE_LABELS[effectiveMode] || '直進優先';
           var turns = Math.round(countRouteTurns(candidate));
-          routeConfirmedLabel = modeLabel + '/折' + turns;
+          var inters = countRouteIntersections(candidate);
+          routeConfirmedLabel = modeLabel + '/交' + inters;
           updateVirtualCorridorStatus();
           refreshHudStatus();
           setGuideText(
-            modeLabel + 'ルート（総距離 ' + formatKm(candidate.distance || 0) + ' / 折 ' + turns + '回）',
+            modeLabel + 'ルート（総距離 ' + formatKm(candidate.distance || 0) + ' / 交 ' + inters + ' / 折 ' + turns + '回）',
             false
           );
 
