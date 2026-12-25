@@ -1353,16 +1353,17 @@
           applyCarHeading(headingDeg);
         }
 
+        // 青い破線先端の×マーク（約2倍サイズに拡大）
         function createCenterCrossIcon() {
           return L.divIcon({
             className: '',
             html:
-              '<div style="width:20px;height:20px;line-height:20px;text-align:center;' +
-              'color:#29b6f6;font-size:18px;font-weight:900;' +
-              'text-shadow:-1px -1px 0 #0f171e,1px -1px 0 #0f171e,-1px 1px 0 #0f171e,1px 1px 0 #0f171e;' +
+              '<div style="width:40px;height:40px;line-height:40px;text-align:center;' +
+              'color:#29b6f6;font-size:36px;font-weight:900;' +
+              'text-shadow:-2px -2px 0 #0f171e,2px -2px 0 #0f171e,-2px 2px 0 #0f171e,2px 2px 0 #0f171e;' +
               'pointer-events:none;">×</div>',
-            iconSize: [20, 20],
-            iconAnchor: [10, 10]
+            iconSize: [40, 40],
+            iconAnchor: [20, 20]
           });
         }
 
@@ -1639,6 +1640,7 @@
           }
         }
 
+        // ルートの道塗（緑色のライン）を破線に変更
         function renderActiveRoutePolyline() {
           if (!activeRouteCoordsFull || activeRouteCoordsFull.length < 2) {
             clearActiveRouteLine();
@@ -1648,16 +1650,18 @@
           var displayCoords = simplifyRouteForZoom(activeRouteCoordsFull, zoom);
           var color = '#00e676';
           var weight = zoom >= 15 ? 6 : 4;
+          var dashArray = '12, 10';
 
           if (!activeRouteLine) {
             activeRouteLine = L.polyline(displayCoords, {
               color: color,
               weight: weight,
-              opacity: 0.92
+              opacity: 0.92,
+              dashArray: dashArray
             }).addTo(map);
           } else {
             activeRouteLine.setLatLngs(displayCoords);
-            activeRouteLine.setStyle({ color: color, weight: weight, opacity: 0.92 });
+            activeRouteLine.setStyle({ color: color, weight: weight, opacity: 0.92, dashArray: dashArray });
           }
         }
 
@@ -1983,38 +1987,6 @@
           };
         }
 
-        function pickShortestRouteWithinCorridor(routes, origin, dest) {
-          if (!routes || !routes.length) return null;
-          if (!origin || !dest) return pickShortestRoute(routes);
-
-          var straightDist = calcDistance(origin[0], origin[1], dest[0], dest[1]);
-          if (straightDist > CORRIDOR_MAX_DISTANCE_METERS) {
-            return pickShortestRoute(routes);
-          }
-
-          var bestPass = null;
-          var bestFallback = null;
-
-          for (var i = 0; i < routes.length; i++) {
-            var r = routes[i];
-            var fit = evaluateCorridorFit(r, origin, dest, CORRIDOR_MAX_ANGLE_DEG);
-
-            if (!bestFallback) {
-              bestFallback = { route: r, fit: fit };
-            } else if (fit.ratio > bestFallback.fit.ratio ||
-                      (fit.ratio === bestFallback.fit.ratio && fit.dist < bestFallback.fit.dist)) {
-              bestFallback = { route: r, fit: fit };
-            }
-
-            if (fit.passes) {
-              if (!bestPass || fit.dist < bestPass.fit.dist) {
-                bestPass = { route: r, fit: fit };
-              }
-            }
-          }
-          return bestPass ? bestPass.route : bestFallback.route;
-        }
-
         function countRouteIntersections(route) {
           var total = 0;
           var legs = (route && route.legs) || [];
@@ -2033,6 +2005,103 @@
             }
           }
           return total;
+        }
+
+        function isNationalHighwayName(name) {
+          var s = String(name || '');
+          if (!s) return false;
+          if (/国道\s*[0-9０-９]+号/.test(s)) return true;
+          if (/(?:^|[\s\/,;-])(?:R|RT|NH|N\.?H\.?)\s*-?\s*\d+(?:[\s\/,;-]|$)/i.test(s)) return true;
+          return false;
+        }
+
+        function calcNationalHighwayStats(route) {
+          var legs = (route && route.legs) || [];
+          var highwaySteps = 0;
+          var highwayMeters = 0;
+          var totalMeters = 0;
+
+          for (var i = 0; i < legs.length; i++) {
+            var steps = legs[i].steps || [];
+            for (var j = 0; j < steps.length; j++) {
+              var st = steps[j] || {};
+              var dist = (typeof st.distance === 'number') ? st.distance : 0;
+              totalMeters += dist;
+              var refText = st.ref || '';
+              var nameText = st.name || '';
+              if (isNationalHighwayName(refText) || isNationalHighwayName(nameText)) {
+                highwaySteps += 1;
+                highwayMeters += dist;
+              }
+            }
+          }
+
+          var ratio = totalMeters > 0 ? (highwayMeters / totalMeters) : 0;
+          return {
+            steps: highwaySteps,
+            meters: highwayMeters,
+            ratio: ratio
+          };
+        }
+
+        // 1. 国道優先 -> 2. 交差点数判定（大回り許容）
+        function scoreDistanceNationalFirstRoute(route) {
+          var nh = calcNationalHighwayStats(route);
+          var inters = countRouteIntersections(route);
+          var distM = (route && typeof route.distance === 'number') ? route.distance : 999999999;
+          var distKm = distM / 1000;
+          var density = inters / Math.max(distKm, 0.5);
+
+          var nationalScore = nh.ratio * 100000.0 + (nh.meters / 1000) * 1000.0 + nh.steps * 500.0;
+          var intersectionScore = inters * 10.0 + density * 2.5;
+          var tinyDistanceTieBreak = distKm * 0.01;
+
+          return nationalScore + intersectionScore - tinyDistanceTieBreak;
+        }
+
+        function pickNationalFirstRoute(routes) {
+          if (!routes || !routes.length) return null;
+
+          var best = routes[0];
+          var bestStats = calcNationalHighwayStats(routes[0]);
+          var bestInters = countRouteIntersections(routes[0]);
+          var bestScore = scoreDistanceNationalFirstRoute(routes[0]);
+
+          for (var i = 1; i < routes.length; i++) {
+            var r = routes[i];
+            var stats = calcNationalHighwayStats(r);
+            var inters = countRouteIntersections(r);
+            var score = scoreDistanceNationalFirstRoute(r);
+
+            var ratioDiff = stats.ratio - bestStats.ratio;
+            if (Math.abs(ratioDiff) >= 0.05) {
+              if (ratioDiff > 0) {
+                best = r;
+                bestStats = stats;
+                bestInters = inters;
+                bestScore = score;
+              }
+              continue;
+            }
+
+            if (inters !== bestInters) {
+              if (inters > bestInters) {
+                best = r;
+                bestStats = stats;
+                bestInters = inters;
+                bestScore = score;
+              }
+              continue;
+            }
+
+            if (score > bestScore) {
+              best = r;
+              bestStats = stats;
+              bestInters = inters;
+              bestScore = score;
+            }
+          }
+          return best;
         }
 
         function scoreMoreIntersectionsRoute(route) {
@@ -2060,7 +2129,7 @@
 
         function buildRouteCandidatesFromCache(routes) {
           routeCandidates.straight = pickStraightestRoute(routes) || routes[0] || null;
-          routeCandidates.distance = pickShortestRouteWithinCorridor(routes, currentPos, destPos) || routes[0] || null;
+          routeCandidates.distance = pickNationalFirstRoute(routes) || routes[0] || null;
           routeCandidates.wide = pickMostIntersectionsRoute(routes) || routes[0] || null;
         }
 
