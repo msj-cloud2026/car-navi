@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="theme-color" content="#1b2631">
-  <title>軽量車載ナビ（候補選択・経由対応・検索履歴・レガシー互換版・診断ログ）</title>
+  <title>軽量車載ナビ（候補選択・経由対応・検索履歴・レガシー互換版・診断ログ・仮想ライン）</title>
   <link id="leafletCss" rel="stylesheet" href="">
   <style>
     html, body {
@@ -628,6 +628,15 @@
         var LAST_POS_STORAGE_KEY = 'car_nav_last_pos_v1';
         var MAX_HISTORY_ITEMS = 10;
 
+        var CORRIDOR_MAX_DISTANCE_METERS = 30000;
+        var CORRIDOR_MAX_ANGLE_DEG = 30;
+        var CORRIDOR_MIN_RATIO = 0.7;
+
+        var VIRTUAL_STEP_METERS = 3000;
+        var VIRTUAL_CORRIDOR_RADIUS_METERS = 1000;
+        var VIRTUAL_MAX_DISTANCE_METERS = 30000;
+        var VIRTUAL_MAX_WAYPOINTS = 6;
+
         var TURN_APPROACH_LOW_METERS = 250;
         var TURN_APPROACH_HIGH_METERS = 500;
         var TURN_PASSED_METERS = 35;
@@ -743,6 +752,7 @@
         var routeConfirmedLabel = '';
         var gpsAccuracyText = 'GPS未取得';
         var offRouteCount = 0;
+        var virtualCorridorStatus = '';
 
         var lastFixTimeMs = 0;
         var deadReckonTimer = null;
@@ -814,6 +824,7 @@
           var parts = [];
           if (viaPoints.length) parts.push('経由' + viaPoints.length + '件');
           if (routeConfirmedLabel) parts.push(routeConfirmedLabel);
+          if (virtualCorridorStatus) parts.push(virtualCorridorStatus);
           if (gpsAccuracyText) parts.push(gpsAccuracyText);
           setStatus(parts.length ? parts.join(' / ') : '待機中');
         }
@@ -1210,6 +1221,82 @@
           return bearingToText(calcHeadingDeg(lat1, lng1, lat2, lng2));
         }
 
+        function angleDiffDeg(a, b) {
+          var d = Math.abs(((a - b) % 360) + 360) % 360;
+          return d > 180 ? 360 - d : d;
+        }
+
+        function interpolateLatLng(a, b, ratio) {
+          return [
+            a[0] + (b[0] - a[0]) * ratio,
+            a[1] + (b[1] - a[1]) * ratio
+          ];
+        }
+
+        function buildVirtualLinePoints(origin, dest, stepMeters) {
+          var pts = [];
+          if (!origin || !dest) return pts;
+          var total = calcDistance(origin[0], origin[1], dest[0], dest[1]);
+          if (total <= stepMeters || total > VIRTUAL_MAX_DISTANCE_METERS) return pts;
+
+          var count = Math.floor(total / stepMeters);
+          if (count > VIRTUAL_MAX_WAYPOINTS) {
+            var stride = Math.ceil(count / VIRTUAL_MAX_WAYPOINTS);
+            for (var k = stride; k < count; k += stride) {
+              pts.push(interpolateLatLng(origin, dest, (k * stepMeters) / total));
+            }
+            return pts;
+          }
+
+          for (var i = 1; i < count; i++) {
+            pts.push(interpolateLatLng(origin, dest, (i * stepMeters) / total));
+          }
+          return pts;
+        }
+
+        function buildCoordsParamFromPoints(pts) {
+          var segs = [];
+          for (var j = 0; j < pts.length; j++) {
+            segs.push(pts[j][1].toFixed(6) + ',' + pts[j][0].toFixed(6));
+          }
+          return segs.join(';');
+        }
+
+        function buildRouteCoordsParam() {
+          var pts = [currentPos];
+          for (var i = 0; i < viaPoints.length; i++) pts.push(viaPoints[i]);
+          pts.push(destPos);
+          return buildCoordsParamFromPoints(pts);
+        }
+
+        function buildVirtualRouteCoordsParam() {
+          var pts = [currentPos];
+          var vPts = buildVirtualLinePoints(currentPos, destPos, VIRTUAL_STEP_METERS);
+          for (var v = 0; v < vPts.length; v++) pts.push(vPts[v]);
+          pts.push(destPos);
+          return buildCoordsParamFromPoints(pts);
+        }
+
+        function updateVirtualCorridorStatus() {
+          if (!navActive || activeRouteMode !== 'distance' || !currentPos || !destPos) {
+            virtualCorridorStatus = '';
+            return;
+          }
+          var total = calcDistance(currentPos[0], currentPos[1], destPos[0], destPos[1]);
+          if (total > VIRTUAL_MAX_DISTANCE_METERS) {
+            virtualCorridorStatus = '';
+            return;
+          }
+          var vPts = buildVirtualLinePoints(currentPos, destPos, VIRTUAL_STEP_METERS);
+          vPts.push(destPos);
+          var minDist = 9999999;
+          for (var i = 0; i < vPts.length; i++) {
+            var d = calcDistance(currentPos[0], currentPos[1], vPts[i][0], vPts[i][1]);
+            if (d < minDist) minDist = d;
+          }
+          virtualCorridorStatus = (minDist <= VIRTUAL_CORRIDOR_RADIUS_METERS) ? '回廊内' : '回廊外';
+        }
+
         function createCarIcon(cached) {
           var fill = cached ? '#455a64' : '#ff1744';
           var stroke = cached ? '#cfd8dc' : '#ffffff';
@@ -1467,6 +1554,7 @@
 
           var sec = Math.round((now - deadReckonStartedMs) / 1000);
           gpsAccuracyText = 'トンネル推測 ' + sec + 's';
+          updateVirtualCorridorStatus();
           if (!isFetchingRoute) refreshHudStatus();
           if (currentHeadingDeg !== prevHeading) checkGuidance();
         }
@@ -1866,6 +1954,67 @@
           return best;
         }
 
+        function evaluateCorridorFit(route, origin, dest, maxDeg) {
+          var coords = (route && route.geometry && route.geometry.coordinates) || [];
+          var targetBearing = calcHeadingDeg(origin[0], origin[1], dest[0], dest[1]);
+          var totalLen = 0;
+          var withinLen = 0;
+          var maxDiff = 0;
+
+          for (var i = 0; i < coords.length - 1; i++) {
+            var aLat = coords[i][1], aLng = coords[i][0];
+            var bLat = coords[i + 1][1], bLng = coords[i + 1][0];
+            var segLen = calcDistance(aLat, aLng, bLat, bLng);
+            if (segLen < 1) continue;
+            var segBearing = calcHeadingDeg(aLat, aLng, bLat, bLng);
+            var diff = angleDiffDeg(segBearing, targetBearing);
+            totalLen += segLen;
+            if (diff <= maxDeg) withinLen += segLen;
+            if (diff > maxDiff) maxDiff = diff;
+          }
+
+          var ratio = totalLen > 0 ? (withinLen / totalLen) : 0;
+          var dist = (typeof route.distance === 'number') ? route.distance : 999999999;
+          return {
+            ratio: ratio,
+            maxDiff: maxDiff,
+            dist: dist,
+            passes: ratio >= CORRIDOR_MIN_RATIO
+          };
+        }
+
+        function pickShortestRouteWithinCorridor(routes, origin, dest) {
+          if (!routes || !routes.length) return null;
+          if (!origin || !dest) return pickShortestRoute(routes);
+
+          var straightDist = calcDistance(origin[0], origin[1], dest[0], dest[1]);
+          if (straightDist > CORRIDOR_MAX_DISTANCE_METERS) {
+            return pickShortestRoute(routes);
+          }
+
+          var bestPass = null;
+          var bestFallback = null;
+
+          for (var i = 0; i < routes.length; i++) {
+            var r = routes[i];
+            var fit = evaluateCorridorFit(r, origin, dest, CORRIDOR_MAX_ANGLE_DEG);
+
+            if (!bestFallback) {
+              bestFallback = { route: r, fit: fit };
+            } else if (fit.ratio > bestFallback.fit.ratio ||
+                      (fit.ratio === bestFallback.fit.ratio && fit.dist < bestFallback.fit.dist)) {
+              bestFallback = { route: r, fit: fit };
+            }
+
+            if (fit.passes) {
+              if (!bestPass || fit.dist < bestPass.fit.dist) {
+                bestPass = { route: r, fit: fit };
+              }
+            }
+          }
+          return bestPass ? bestPass.route : bestFallback.route;
+        }
+
         function scoreRoadWidthApprox(route) {
           var score = 0;
           var legs = (route && route.legs) || [];
@@ -1909,7 +2058,7 @@
 
         function buildRouteCandidatesFromCache(routes) {
           routeCandidates.straight = pickStraightestRoute(routes) || routes[0] || null;
-          routeCandidates.distance = pickShortestRoute(routes) || routes[0] || null;
+          routeCandidates.distance = pickShortestRouteWithinCorridor(routes, currentPos, destPos) || routes[0] || null;
           routeCandidates.wide = pickWidestRoute(routes) || routes[0] || null;
         }
 
@@ -1939,6 +2088,7 @@
           var modeLabel = ROUTE_MODE_LABELS[effectiveMode] || '直進優先';
           var turns = Math.round(countRouteTurns(candidate));
           routeConfirmedLabel = modeLabel + '/折' + turns;
+          updateVirtualCorridorStatus();
           refreshHudStatus();
           setGuideText(
             modeLabel + 'ルート（総距離 ' + formatKm(candidate.distance || 0) + ' / 折 ' + turns + '回）',
@@ -1952,21 +2102,14 @@
           }
         }
 
-        function buildRouteCoordsParam() {
-          var pts = [currentPos];
-          for (var i = 0; i < viaPoints.length; i++) pts.push(viaPoints[i]);
-          pts.push(destPos);
-          var segs = [];
-          for (var j = 0; j < pts.length; j++) {
-            segs.push(pts[j][1].toFixed(6) + ',' + pts[j][0].toFixed(6));
-          }
-          return segs.join(';');
-        }
-
-        function handleRouteResponse(d, prevFetchTime, isReroute) {
-          isFetchingRoute = false;
+        function handleRouteResponse(d, prevFetchTime, isReroute, onEmpty) {
           var routes = (d && d.routes) ? d.routes : [];
           if (!routes.length) {
+            if (onEmpty) {
+              onEmpty((d && d.code) ? d.code : 'ルートなし');
+              return;
+            }
+            isFetchingRoute = false;
             lastRouteError = (d && d.code) ? d.code : 'ルートなし';
             lastRouteFailTime = new Date().getTime();
             lastRouteFetchTime = prevFetchTime;
@@ -1976,10 +2119,35 @@
             updateDistanceSummary();
             return;
           }
+          isFetchingRoute = false;
           cachedRoutes = routes;
           buildRouteCandidatesFromCache(routes);
           lastRouteFailTime = 0;
           applySelectedRoute(selectedRouteMode, !isReroute);
+        }
+
+        function requestRouteWithFallback(coordsParam, altParam, prevFetchTime, isReroute, onAllFail) {
+          var url = SERVICE_CONFIG.routeUrlTemplate
+            .replace('{coords}', coordsParam)
+            .replace('{alternatives}', altParam);
+
+          xhrJsonGet(url, 12000, function (d) {
+            handleRouteResponse(d, prevFetchTime, isReroute, function (emptyCode) {
+              onAllFail('1次:' + emptyCode + ' / 2次:空', url);
+            });
+          }, function (reason1) {
+            var primaryErr = reason1 || '1次失敗';
+            setStatus('1次失敗 -> 2次試行中');
+            var fallbackUrl = SERVICE_CONFIG.routeFallbackUrlTemplate.replace('{coords}', coordsParam);
+            xhrJsonGet(fallbackUrl, 12000, function (d2) {
+              handleRouteResponse(d2, prevFetchTime, isReroute, function (emptyCode2) {
+                onAllFail('1次:' + primaryErr + ' / 2次:' + emptyCode2, url);
+              });
+            }, function (reason2) {
+              var secondaryErr = reason2 || '2次失敗';
+              onAllFail('1次:' + primaryErr + ' / 2次:' + secondaryErr, url);
+            }, 0);
+          }, 1);
         }
 
         function fetchRouteChoices(force, isReroute) {
@@ -2000,35 +2168,38 @@
           lastRouteError = '';
           setStatus((ROUTE_MODE_LABELS[selectedRouteMode] || '直進優先') + 'ルート検索中...');
 
-          var coordsParam = buildRouteCoordsParam();
-          var altParam = viaPoints.length > 0 ? 'false' : 'true';
-          var url = SERVICE_CONFIG.routeUrlTemplate
-            .replace('{coords}', coordsParam)
-            .replace('{alternatives}', altParam);
+          var straightDist = calcDistance(currentPos[0], currentPos[1], destPos[0], destPos[1]);
+          var useVirtualLine = (selectedRouteMode === 'distance') &&
+            (!viaPoints || !viaPoints.length) &&
+            (straightDist > VIRTUAL_STEP_METERS) &&
+            (straightDist <= VIRTUAL_MAX_DISTANCE_METERS);
 
-          xhrJsonGet(url, 12000, function (d) {
-            handleRouteResponse(d, prevFetchTime, isReroute);
-          }, function (reason1) {
-            var primaryErr = reason1 || '1次失敗';
-            setStatus('1次失敗 -> 2次試行中');
-            var fallbackUrl = SERVICE_CONFIG.routeFallbackUrlTemplate.replace('{coords}', coordsParam);
-            xhrJsonGet(fallbackUrl, 12000, function (d2) {
-              handleRouteResponse(d2, prevFetchTime, isReroute);
-            }, function (reason2) {
-              var secondaryErr = reason2 || '2次失敗';
-              isFetchingRoute = false;
-              lastRouteError = '1次:' + primaryErr + ' / 2次:' + secondaryErr;
-              lastRouteFailTime = new Date().getTime();
-              lastRouteFetchTime = prevFetchTime;
-              routeConfirmedLabel = '';
-              setGuideText('ルート取得不可（' + lastRouteError + '）', true);
-              if (window.console && window.console.warn) {
-                try { window.console.warn('[OSRM_DIAG]', lastRouteError, url); } catch (e) {}
-              }
-              refreshHudStatus();
-              updateDistanceSummary();
-            }, 0);
-          }, 1);
+          var normalCoords = buildRouteCoordsParam();
+          var normalAlt = viaPoints.length > 0 ? 'false' : 'true';
+
+          function finishFail(diagText, failedUrl) {
+            isFetchingRoute = false;
+            lastRouteError = diagText;
+            lastRouteFailTime = new Date().getTime();
+            lastRouteFetchTime = prevFetchTime;
+            routeConfirmedLabel = '';
+            setGuideText('ルート取得不可（' + lastRouteError + '）', true);
+            if (window.console && window.console.warn) {
+              try { window.console.warn('[OSRM_DIAG]', lastRouteError, failedUrl); } catch (e) {}
+            }
+            refreshHudStatus();
+            updateDistanceSummary();
+          }
+
+          if (useVirtualLine) {
+            var virtualCoords = buildVirtualRouteCoordsParam();
+            requestRouteWithFallback(virtualCoords, 'false', prevFetchTime, isReroute, function () {
+              setStatus('仮想ライン不可 -> 通常探索中');
+              requestRouteWithFallback(normalCoords, normalAlt, prevFetchTime, isReroute, finishFail);
+            });
+          } else {
+            requestRouteWithFallback(normalCoords, normalAlt, prevFetchTime, isReroute, finishFail);
+          }
         }
 
         function updateDirectInfo() {
@@ -2094,6 +2265,7 @@
           routeSteps = [];
           remainingRouteMeters = null;
           routeConfirmedLabel = '';
+          virtualCorridorStatus = '';
           if (currentPos) {
             map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
           } else {
@@ -2131,6 +2303,7 @@
           updateViaButtonState();
           destLabel = trimText(label) || (lat.toFixed(5) + ', ' + lng.toFixed(5));
           offRouteCount = 0;
+          virtualCorridorStatus = '';
           autoZoomActive = false;
           savedZoomBeforeTurn = null;
           cachedRoutes = [];
@@ -2342,6 +2515,7 @@
           }
           var hText = (typeof c.heading === 'number' && !isNaN(c.heading)) ? ' ' + bearingToText(c.heading) : '';
           gpsAccuracyText = '精度±' + acc + 'm' + hText;
+          updateVirtualCorridorStatus();
           if (!isFetchingRoute) {
             refreshHudStatus();
           }
@@ -2438,6 +2612,7 @@
           autoZoomActive = false;
           savedZoomBeforeTurn = null;
           routeConfirmedLabel = '';
+          virtualCorridorStatus = '';
           pendingTapPos = null;
           viaPoints = [];
           clearViaMarkers();
