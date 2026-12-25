@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="theme-color" content="#1b2631">
-  <title>軽量車載ナビ（候補選択・経由対応・検索履歴・レガシー互換版・診断ログ・下道優先）</title>
+  <title>軽量車載ナビ（候補選択・経由対応・検索履歴・レガシー互換版・診断ログ・下道45度制限）</title>
   <link id="leafletCss" rel="stylesheet" href="">
   <style>
     html, body {
@@ -628,6 +628,10 @@
         var LAST_POS_STORAGE_KEY = 'car_nav_last_pos_v1';
         var MAX_HISTORY_ITEMS = 10;
 
+        var LOCAL_CORRIDOR_MAX_ANGLE_DEG = 45;
+        var LOCAL_CORRIDOR_MIN_RATIO = 0.7;
+        var LOCAL_CORRIDOR_MAX_DISTANCE_METERS = 30000;
+
         var TURN_APPROACH_LOW_METERS = 250;
         var TURN_APPROACH_HIGH_METERS = 500;
         var TURN_PASSED_METERS = 35;
@@ -1208,6 +1212,11 @@
 
         function calcBearingText(lat1, lng1, lat2, lng2) {
           return bearingToText(calcHeadingDeg(lat1, lng1, lat2, lng2));
+        }
+
+        function angleDiffDeg(a, b) {
+          var d = Math.abs(((a - b) % 360) + 360) % 360;
+          return d > 180 ? 360 - d : d;
         }
 
         function buildCoordsParamFromPoints(pts) {
@@ -1902,18 +1911,85 @@
           return score;
         }
 
-        function pickLocalRoute(routes) {
+        function evaluateLocalCorridorFit(route, origin, dest, maxDeg) {
+          var coords = (route && route.geometry && route.geometry.coordinates) || [];
+          var targetBearing = calcHeadingDeg(origin[0], origin[1], dest[0], dest[1]);
+          var totalLen = 0;
+          var withinLen = 0;
+          var maxDiff = 0;
+
+          for (var i = 0; i < coords.length - 1; i++) {
+            var aLat = coords[i][1], aLng = coords[i][0];
+            var bLat = coords[i + 1][1], bLng = coords[i + 1][0];
+            var segLen = calcDistance(aLat, aLng, bLat, bLng);
+            if (segLen < 1) continue;
+            var segBearing = calcHeadingDeg(aLat, aLng, bLat, bLng);
+            var diff = angleDiffDeg(segBearing, targetBearing);
+            totalLen += segLen;
+            if (diff <= maxDeg) withinLen += segLen;
+            if (diff > maxDiff) maxDiff = diff;
+          }
+
+          var ratio = totalLen > 0 ? (withinLen / totalLen) : 0;
+          return {
+            ratio: ratio,
+            maxDiff: maxDiff,
+            passes: ratio >= LOCAL_CORRIDOR_MIN_RATIO
+          };
+        }
+
+        function pickLocalRoute(routes, origin, dest) {
           if (!routes || !routes.length) return null;
-          var best = routes[0];
-          var bestScore = scoreLocalRouteApprox(routes[0]);
-          for (var i = 1; i < routes.length; i++) {
-            var s = scoreLocalRouteApprox(routes[i]);
-            if (s > bestScore) {
-              bestScore = s;
-              best = routes[i];
+          if (!origin || !dest) {
+            var bestNoCorridor = routes[0];
+            var bestScoreNoCorridor = scoreLocalRouteApprox(routes[0]);
+            for (var i = 1; i < routes.length; i++) {
+              var sc = scoreLocalRouteApprox(routes[i]);
+              if (sc > bestScoreNoCorridor) {
+                bestScoreNoCorridor = sc;
+                bestNoCorridor = routes[i];
+              }
+            }
+            return bestNoCorridor;
+          }
+
+          var straightDist = calcDistance(origin[0], origin[1], dest[0], dest[1]);
+          if (straightDist > LOCAL_CORRIDOR_MAX_DISTANCE_METERS) {
+            var bestFar = routes[0];
+            var bestScoreFar = scoreLocalRouteApprox(routes[0]);
+            for (var f = 1; f < routes.length; f++) {
+              var sf = scoreLocalRouteApprox(routes[f]);
+              if (sf > bestScoreFar) {
+                bestScoreFar = sf;
+                bestFar = routes[f];
+              }
+            }
+            return bestFar;
+          }
+
+          var bestPass = null;
+          var bestFallback = null;
+
+          for (var j = 0; j < routes.length; j++) {
+            var r = routes[j];
+            var fit = evaluateLocalCorridorFit(r, origin, dest, LOCAL_CORRIDOR_MAX_ANGLE_DEG);
+            var localScore = scoreLocalRouteApprox(r);
+
+            if (!bestFallback) {
+              bestFallback = { route: r, fit: fit, score: localScore };
+            } else if (fit.ratio > bestFallback.fit.ratio ||
+                      (fit.ratio === bestFallback.fit.ratio && localScore > bestFallback.score)) {
+              bestFallback = { route: r, fit: fit, score: localScore };
+            }
+
+            if (fit.passes) {
+              if (!bestPass || localScore > bestPass.score ||
+                  (localScore === bestPass.score && fit.ratio > bestPass.fit.ratio)) {
+                bestPass = { route: r, fit: fit, score: localScore };
+              }
             }
           }
-          return best;
+          return bestPass ? bestPass.route : bestFallback.route;
         }
 
         function scoreRoadWidthApprox(route) {
@@ -1966,7 +2042,7 @@
 
         function buildRouteCandidatesFromCache(routes) {
           routeCandidates.straight = pickStraightestRoute(routes) || routes[0] || null;
-          routeCandidates.local = pickLocalRoute(routes) || routes[0] || null;
+          routeCandidates.local = pickLocalRoute(routes, currentPos, destPos) || routes[0] || null;
           routeCandidates.wide = pickWidestRoute(routes) || routes[0] || null;
         }
 
