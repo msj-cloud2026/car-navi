@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="theme-color" content="#1b2631">
-  <title>軽量車載ナビ（候補選択・経由対応・検索履歴・レガシー互換版・診断ログ・下道45度制限・交差点加点）</title>
+  <title>軽量車載ナビ（候補選択・経由対応・検索履歴・レガシー互換版・診断ログ・下道交差点最優先）</title>
   <link id="leafletCss" rel="stylesheet" href="">
   <style>
     html, body {
@@ -628,10 +628,6 @@
         var LAST_POS_STORAGE_KEY = 'car_nav_last_pos_v1';
         var MAX_HISTORY_ITEMS = 10;
 
-        var LOCAL_CORRIDOR_MAX_ANGLE_DEG = 45;
-        var LOCAL_CORRIDOR_MIN_RATIO = 0.7;
-        var LOCAL_CORRIDOR_MAX_DISTANCE_METERS = 30000;
-
         var TURN_APPROACH_LOW_METERS = 250;
         var TURN_APPROACH_HIGH_METERS = 500;
         var TURN_PASSED_METERS = 35;
@@ -1212,11 +1208,6 @@
 
         function calcBearingText(lat1, lng1, lat2, lng2) {
           return bearingToText(calcHeadingDeg(lat1, lng1, lat2, lng2));
-        }
-
-        function angleDiffDeg(a, b) {
-          var d = Math.abs(((a - b) % 360) + 360) % 360;
-          return d > 180 ? 360 - d : d;
         }
 
         function buildCoordsParamFromPoints(pts) {
@@ -1878,10 +1869,31 @@
           return best;
         }
 
+        function countIntersectionsApprox(route) {
+          var intersections = 0;
+          var legs = (route && route.legs) || [];
+          for (var i = 0; i < legs.length; i++) {
+            var steps = legs[i].steps || [];
+            for (var j = 0; j < steps.length; j++) {
+              var m = steps[j].maneuver || {};
+              if (
+                m.type === 'turn' ||
+                m.type === 'fork' ||
+                m.type === 'end of road' ||
+                m.type === 'roundabout' ||
+                m.type === 'rotary'
+              ) {
+                intersections += 1;
+              }
+            }
+          }
+          return intersections;
+        }
+
         function scoreLocalRouteApprox(route) {
           var score = 0;
           var totalSteps = 0;
-          var intersections = 0;
+          var intersections = countIntersectionsApprox(route);
           var legs = (route && route.legs) || [];
           var highwayKeywords = ['国道', 'バイパス', '高速', '自動車道', 'highway', 'motorway', 'trunk'];
           for (var i = 0; i < legs.length; i++) {
@@ -1894,17 +1906,13 @@
               var name = String(st.name || '').toLowerCase();
               var dist = st.distance || 0;
 
-              if (m.type === 'turn' || m.type === 'fork' || m.type === 'end of road' || m.type === 'roundabout') {
-                intersections += 1;
-              }
-
               if (dist < 150) score += 4;
               else if (dist < 300) score += 2.5;
-              else if (dist > 1200) score -= 2;
+              else if (dist > 1200) score -= 4;
 
               for (var k = 0; k < highwayKeywords.length; k++) {
                 if (name.indexOf(highwayKeywords[k]) !== -1) {
-                  score -= 6;
+                  score -= 12;
                   break;
                 }
               }
@@ -1912,89 +1920,23 @@
               if (mod === 'uturn') score -= 8;
             }
           }
-          score += totalSteps * 0.8 + intersections * 2.0;
+          // 回廊制限なし：交差点数を最優先で加点
+          score += intersections * 25 + totalSteps * 1.0;
           return score;
         }
 
-        function evaluateLocalCorridorFit(route, origin, dest, maxDeg) {
-          var coords = (route && route.geometry && route.geometry.coordinates) || [];
-          var targetBearing = calcHeadingDeg(origin[0], origin[1], dest[0], dest[1]);
-          var totalLen = 0;
-          var withinLen = 0;
-          var maxDiff = 0;
-
-          for (var i = 0; i < coords.length - 1; i++) {
-            var aLat = coords[i][1], aLng = coords[i][0];
-            var bLat = coords[i + 1][1], bLng = coords[i + 1][0];
-            var segLen = calcDistance(aLat, aLng, bLat, bLng);
-            if (segLen < 1) continue;
-            var segBearing = calcHeadingDeg(aLat, aLng, bLat, bLng);
-            var diff = angleDiffDeg(segBearing, targetBearing);
-            totalLen += segLen;
-            if (diff <= maxDeg) withinLen += segLen;
-            if (diff > maxDiff) maxDiff = diff;
-          }
-
-          var ratio = totalLen > 0 ? (withinLen / totalLen) : 0;
-          return {
-            ratio: ratio,
-            maxDiff: maxDiff,
-            passes: ratio >= LOCAL_CORRIDOR_MIN_RATIO
-          };
-        }
-
-        function pickLocalRoute(routes, origin, dest) {
+        function pickLocalRoute(routes) {
           if (!routes || !routes.length) return null;
-          if (!origin || !dest) {
-            var bestNoCorridor = routes[0];
-            var bestScoreNoCorridor = scoreLocalRouteApprox(routes[0]);
-            for (var i = 1; i < routes.length; i++) {
-              var sc = scoreLocalRouteApprox(routes[i]);
-              if (sc > bestScoreNoCorridor) {
-                bestScoreNoCorridor = sc;
-                bestNoCorridor = routes[i];
-              }
-            }
-            return bestNoCorridor;
-          }
-
-          var straightDist = calcDistance(origin[0], origin[1], dest[0], dest[1]);
-          if (straightDist > LOCAL_CORRIDOR_MAX_DISTANCE_METERS) {
-            var bestFar = routes[0];
-            var bestScoreFar = scoreLocalRouteApprox(routes[0]);
-            for (var f = 1; f < routes.length; f++) {
-              var sf = scoreLocalRouteApprox(routes[f]);
-              if (sf > bestScoreFar) {
-                bestScoreFar = sf;
-                bestFar = routes[f];
-              }
-            }
-            return bestFar;
-          }
-
-          var bestPass = null;
-          var bestFallback = null;
-
-          for (var j = 0; j < routes.length; j++) {
-            var r = routes[j];
-            var fit = evaluateLocalCorridorFit(r, origin, dest, LOCAL_CORRIDOR_MAX_ANGLE_DEG);
-            var localScore = scoreLocalRouteApprox(r);
-
-            if (!bestFallback) {
-              bestFallback = { route: r, fit: fit, score: localScore };
-            } else if (fit.ratio > bestFallback.fit.ratio ||
-                      (fit.ratio === bestFallback.fit.ratio && localScore > bestFallback.score)) {
-              bestFallback = { route: r, fit: fit, score: localScore };
-            }
-
-            if (fit.passes) {
-              if (!bestPass || localScore > bestPass.score ||
-                  (localScore === bestPass.score && fit.ratio > bestPass.fit.ratio)) {
-                bestPass = { route: r, fit: fit, score: localScore };
-              }
+          var best = routes[0];
+          var bestScore = scoreLocalRouteApprox(routes[0]);
+          for (var i = 1; i < routes.length; i++) {
+            var sc = scoreLocalRouteApprox(routes[i]);
+            if (sc > bestScore) {
+              bestScore = sc;
+              best = routes[i];
             }
           }
-          return bestPass ? bestPass.route : bestFallback.route;
+          return best;
         }
 
         function scoreRoadWidthApprox(route) {
@@ -2047,7 +1989,7 @@
 
         function buildRouteCandidatesFromCache(routes) {
           routeCandidates.straight = pickStraightestRoute(routes) || routes[0] || null;
-          routeCandidates.local = pickLocalRoute(routes, currentPos, destPos) || routes[0] || null;
+          routeCandidates.local = pickLocalRoute(routes) || routes[0] || null;
           routeCandidates.wide = pickWidestRoute(routes) || routes[0] || null;
         }
 
@@ -2076,10 +2018,11 @@
 
           var modeLabel = ROUTE_MODE_LABELS[effectiveMode] || '直進優先';
           var turns = Math.round(countRouteTurns(candidate));
-          routeConfirmedLabel = modeLabel + '/折' + turns;
+          var inters = countIntersectionsApprox(candidate);
+          routeConfirmedLabel = modeLabel + '/交' + inters + '/折' + turns;
           refreshHudStatus();
           setGuideText(
-            modeLabel + 'ルート（総距離 ' + formatKm(candidate.distance || 0) + ' / 折 ' + turns + '回）',
+            modeLabel + 'ルート（総距離 ' + formatKm(candidate.distance || 0) + ' / 交 ' + inters + ' / 折 ' + turns + '回）',
             false
           );
 
