@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="theme-color" content="#1b2631">
-  <title>軽量車載ナビ（候補選択・経由対応・検索履歴・レガシー互換版・診断ログ・仮想ライン）</title>
+  <title>軽量車載ナビ（候補選択・経由対応・検索履歴・レガシー互換版）</title>
   <link id="leafletCss" rel="stylesheet" href="">
   <style>
     html, body {
@@ -22,7 +22,7 @@
       top: 0;
       left: 0;
       right: 0;
-      min-height: 66px;
+      height: 66px;
       background: #1b2631;
       border-bottom: 1px solid #333;
       padding: 6px 10px;
@@ -58,20 +58,12 @@
       min-width: 0;
     }
     #guideText {
-      font-size: 14px;
+      font-size: 15px;
       font-weight: bold;
       color: #ffeb3b;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-    }
-    #guideText.diag-wrap {
-      font-size: 11px;
-      line-height: 1.25;
-      white-space: normal;
-      overflow: visible;
-      text-overflow: clip;
-      word-break: break-all;
     }
     #destInfo {
       font-size: 12px;
@@ -617,7 +609,7 @@
 
       loadLeafletWithFallback(function () {
         var L = window.L;
-        var DEFAULT_CENTER = [35.6896, 139.6917];
+        var DEFAULT_CENTER = [35.6896, 139.6917]; // 東京都庁
         var OFF_ROUTE_METERS = 80;
         var ROUTE_COOLDOWN_MS = 60000;
         var ROUTE_RETRY_COOLDOWN_MS = 12000;
@@ -628,15 +620,6 @@
         var LAST_POS_STORAGE_KEY = 'car_nav_last_pos_v1';
         var MAX_HISTORY_ITEMS = 10;
 
-        var CORRIDOR_MAX_DISTANCE_METERS = 30000;
-        var CORRIDOR_MAX_ANGLE_DEG = 30;
-        var CORRIDOR_MIN_RATIO = 0.7;
-
-        var VIRTUAL_STEP_METERS = 3000;
-        var VIRTUAL_CORRIDOR_RADIUS_METERS = 1000;
-        var VIRTUAL_MAX_DISTANCE_METERS = 30000;
-        var VIRTUAL_MAX_WAYPOINTS = 6;
-
         var TURN_APPROACH_LOW_METERS = 250;
         var TURN_APPROACH_HIGH_METERS = 500;
         var TURN_PASSED_METERS = 35;
@@ -645,7 +628,7 @@
         var DEAD_RECKON_MAX_MS = 60000;
         var DEAD_RECKON_TICK_MS = 1000;
 
-        var WEATHER_INTERVAL_MS = 1800000;
+        var WEATHER_INTERVAL_MS = 1800000; // 30分
 
         var ROUTE_MODE_LABELS = {
           straight: '直進優先',
@@ -752,7 +735,6 @@
         var routeConfirmedLabel = '';
         var gpsAccuracyText = 'GPS未取得';
         var offRouteCount = 0;
-        var virtualCorridorStatus = '';
 
         var lastFixTimeMs = 0;
         var deadReckonTimer = null;
@@ -815,16 +797,11 @@
           window.removeEventListener('testPassive', null, passiveOpts);
         } catch (e) {}
 
-        function setGuideText(text, isDiag) {
-          guideTextEl.textContent = text;
-          guideTextEl.className = isDiag ? 'diag-wrap' : '';
-        }
         function setStatus(text) { statusEl.textContent = text; }
         function refreshHudStatus() {
           var parts = [];
           if (viaPoints.length) parts.push('経由' + viaPoints.length + '件');
           if (routeConfirmedLabel) parts.push(routeConfirmedLabel);
-          if (virtualCorridorStatus) parts.push(virtualCorridorStatus);
           if (gpsAccuracyText) parts.push(gpsAccuracyText);
           setStatus(parts.length ? parts.join(' / ') : '待機中');
         }
@@ -1034,7 +1011,7 @@
           try { map.stop(); } catch (e) {}
           map.setView([lat, lng], map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
           scheduleCenterDashUpdate();
-          setGuideText(searchPreviewLabel + ' を表示。「経由」で経由地追加', false);
+          guideTextEl.textContent = searchPreviewLabel + ' を表示。「経由」で経由地追加';
           setStatus('検索ポイント表示中');
         }
 
@@ -1219,82 +1196,6 @@
 
         function calcBearingText(lat1, lng1, lat2, lng2) {
           return bearingToText(calcHeadingDeg(lat1, lng1, lat2, lng2));
-        }
-
-        function angleDiffDeg(a, b) {
-          var d = Math.abs(((a - b) % 360) + 360) % 360;
-          return d > 180 ? 360 - d : d;
-        }
-
-        function interpolateLatLng(a, b, ratio) {
-          return [
-            a[0] + (b[0] - a[0]) * ratio,
-            a[1] + (b[1] - a[1]) * ratio
-          ];
-        }
-
-        function buildVirtualLinePoints(origin, dest, stepMeters) {
-          var pts = [];
-          if (!origin || !dest) return pts;
-          var total = calcDistance(origin[0], origin[1], dest[0], dest[1]);
-          if (total <= stepMeters || total > VIRTUAL_MAX_DISTANCE_METERS) return pts;
-
-          var count = Math.floor(total / stepMeters);
-          if (count > VIRTUAL_MAX_WAYPOINTS) {
-            var stride = Math.ceil(count / VIRTUAL_MAX_WAYPOINTS);
-            for (var k = stride; k < count; k += stride) {
-              pts.push(interpolateLatLng(origin, dest, (k * stepMeters) / total));
-            }
-            return pts;
-          }
-
-          for (var i = 1; i < count; i++) {
-            pts.push(interpolateLatLng(origin, dest, (i * stepMeters) / total));
-          }
-          return pts;
-        }
-
-        function buildCoordsParamFromPoints(pts) {
-          var segs = [];
-          for (var j = 0; j < pts.length; j++) {
-            segs.push(pts[j][1].toFixed(6) + ',' + pts[j][0].toFixed(6));
-          }
-          return segs.join(';');
-        }
-
-        function buildRouteCoordsParam() {
-          var pts = [currentPos];
-          for (var i = 0; i < viaPoints.length; i++) pts.push(viaPoints[i]);
-          pts.push(destPos);
-          return buildCoordsParamFromPoints(pts);
-        }
-
-        function buildVirtualRouteCoordsParam() {
-          var pts = [currentPos];
-          var vPts = buildVirtualLinePoints(currentPos, destPos, VIRTUAL_STEP_METERS);
-          for (var v = 0; v < vPts.length; v++) pts.push(vPts[v]);
-          pts.push(destPos);
-          return buildCoordsParamFromPoints(pts);
-        }
-
-        function updateVirtualCorridorStatus() {
-          if (!navActive || activeRouteMode !== 'distance' || !currentPos || !destPos) {
-            virtualCorridorStatus = '';
-            return;
-          }
-          var total = calcDistance(currentPos[0], currentPos[1], destPos[0], destPos[1]);
-          if (total > VIRTUAL_MAX_DISTANCE_METERS) {
-            virtualCorridorStatus = '';
-            return;
-          }
-          var vPts = buildVirtualLinePoints(currentPos, destPos, VIRTUAL_STEP_METERS);
-          vPts.push(destPos);
-          var minDist = 9999999;
-          for (var i = 0; i < vPts.length; i++) {
-            var d = calcDistance(currentPos[0], currentPos[1], vPts[i][0], vPts[i][1]);
-            if (d < minDist) minDist = d;
-          }
-          virtualCorridorStatus = (minDist <= VIRTUAL_CORRIDOR_RADIUS_METERS) ? '回廊内' : '回廊外';
         }
 
         function createCarIcon(cached) {
@@ -1554,7 +1455,6 @@
 
           var sec = Math.round((now - deadReckonStartedMs) / 1000);
           gpsAccuracyText = 'トンネル推測 ' + sec + 's';
-          updateVirtualCorridorStatus();
           if (!isFetchingRoute) refreshHudStatus();
           if (currentHeadingDeg !== prevHeading) checkGuidance();
         }
@@ -1731,71 +1631,56 @@
           var xhr = new XMLHttpRequest();
           var done = false;
           var timer = null;
-          var startedAt = new Date().getTime();
 
-          function buildDiag(baseMsg, kind) {
-            var elapsed = new Date().getTime() - startedAt;
-            var rs = (xhr && typeof xhr.readyState === 'number') ? xhr.readyState : -1;
-            var st = -1;
-            try { st = (xhr && typeof xhr.status === 'number') ? xhr.status : -1; } catch (e) { st = -1; }
-            var bodyLen = 0;
-            try { bodyLen = (xhr && xhr.responseText) ? xhr.responseText.length : 0; } catch (e) { bodyLen = -1; }
-            return baseMsg + '[k=' + kind + ',st=' + st + ',rs=' + rs + ',len=' + bodyLen + ',' + elapsed + 'ms]';
-          }
-
-          function failOnce(msg, isTransient, kind) {
+          function failOnce(msg, isTransient) {
             if (done) return;
             done = true;
             if (timer) { clearTimeout(timer); timer = null; }
-            var diagMsg = buildDiag(msg, kind || 'err');
             if (maxRetries > 0 && isTransient) {
               setTimeout(function () {
                 xhrJsonGet(url, timeoutMs, onSuccess, onFail, maxRetries - 1);
               }, 800);
               return;
             }
-            onFail(diagMsg);
+            onFail(msg);
           }
 
           try {
             xhr.open('GET', url, true);
           } catch (e) {
-            failOnce('送信エラー', false, 'open');
+            failOnce('送信エラー', false);
             return;
           }
 
           if ('timeout' in xhr) xhr.timeout = timeoutMs;
           timer = setTimeout(function () {
             try { xhr.abort(); } catch (e) {}
-            failOnce('タイムアウト', true, 'guard');
+            failOnce('タイムアウト', true);
           }, timeoutMs + 500);
 
           xhr.onreadystatechange = function () {
             if (done || xhr.readyState !== 4) return;
             if (timer) { clearTimeout(timer); timer = null; }
-            var st = 0;
-            try { st = xhr.status; } catch (e) { st = 0; }
-            if (st >= 200 && st < 300) {
+            if (xhr.status >= 200 && xhr.status < 300) {
               done = true;
-              var raw = '';
-              try { raw = xhr.responseText || ''; } catch (e) { raw = ''; }
+              var raw = xhr.responseText || '';
               if (!trimText(raw)) {
-                failOnce('空レスポンス', true, 'empty');
+                failOnce('空レスポンス', true);
                 return;
               }
               try {
                 onSuccess(JSON.parse(raw));
               } catch (e) {
-                failOnce('JSON解析エラー', false, 'json');
+                failOnce('JSON解析エラー', false);
               }
             } else {
-              var transient = (st === 0 || st === 408 || st === 429 || st >= 500);
-              failOnce(st === 0 ? 'TLS/通信ブロック' : 'HTTP ' + st, transient, 'http');
+              var transient = (xhr.status === 0 || xhr.status === 408 || xhr.status === 429 || xhr.status >= 500);
+              failOnce(xhr.status === 0 ? 'TLS/通信ブロック' : 'HTTP ' + xhr.status, transient);
             }
           };
-          xhr.onerror = function () { failOnce('通信エラー', true, 'onerror'); };
-          xhr.ontimeout = function () { failOnce('タイムアウト', true, 'ontimeout'); };
-          try { xhr.send(); } catch (e) { failOnce('送信エラー', true, 'send'); }
+          xhr.onerror = function () { failOnce('通信エラー', true); };
+          xhr.ontimeout = function () { failOnce('タイムアウト', true); };
+          try { xhr.send(); } catch (e) { failOnce('送信エラー', true); }
         }
 
         function reverseGeocodeAddress(lat, lng, onResolved) {
@@ -1954,67 +1839,6 @@
           return best;
         }
 
-        function evaluateCorridorFit(route, origin, dest, maxDeg) {
-          var coords = (route && route.geometry && route.geometry.coordinates) || [];
-          var targetBearing = calcHeadingDeg(origin[0], origin[1], dest[0], dest[1]);
-          var totalLen = 0;
-          var withinLen = 0;
-          var maxDiff = 0;
-
-          for (var i = 0; i < coords.length - 1; i++) {
-            var aLat = coords[i][1], aLng = coords[i][0];
-            var bLat = coords[i + 1][1], bLng = coords[i + 1][0];
-            var segLen = calcDistance(aLat, aLng, bLat, bLng);
-            if (segLen < 1) continue;
-            var segBearing = calcHeadingDeg(aLat, aLng, bLat, bLng);
-            var diff = angleDiffDeg(segBearing, targetBearing);
-            totalLen += segLen;
-            if (diff <= maxDeg) withinLen += segLen;
-            if (diff > maxDiff) maxDiff = diff;
-          }
-
-          var ratio = totalLen > 0 ? (withinLen / totalLen) : 0;
-          var dist = (typeof route.distance === 'number') ? route.distance : 999999999;
-          return {
-            ratio: ratio,
-            maxDiff: maxDiff,
-            dist: dist,
-            passes: ratio >= CORRIDOR_MIN_RATIO
-          };
-        }
-
-        function pickShortestRouteWithinCorridor(routes, origin, dest) {
-          if (!routes || !routes.length) return null;
-          if (!origin || !dest) return pickShortestRoute(routes);
-
-          var straightDist = calcDistance(origin[0], origin[1], dest[0], dest[1]);
-          if (straightDist > CORRIDOR_MAX_DISTANCE_METERS) {
-            return pickShortestRoute(routes);
-          }
-
-          var bestPass = null;
-          var bestFallback = null;
-
-          for (var i = 0; i < routes.length; i++) {
-            var r = routes[i];
-            var fit = evaluateCorridorFit(r, origin, dest, CORRIDOR_MAX_ANGLE_DEG);
-
-            if (!bestFallback) {
-              bestFallback = { route: r, fit: fit };
-            } else if (fit.ratio > bestFallback.fit.ratio ||
-                      (fit.ratio === bestFallback.fit.ratio && fit.dist < bestFallback.fit.dist)) {
-              bestFallback = { route: r, fit: fit };
-            }
-
-            if (fit.passes) {
-              if (!bestPass || fit.dist < bestPass.fit.dist) {
-                bestPass = { route: r, fit: fit };
-              }
-            }
-          }
-          return bestPass ? bestPass.route : bestFallback.route;
-        }
-
         function scoreRoadWidthApprox(route) {
           var score = 0;
           var legs = (route && route.legs) || [];
@@ -2058,7 +1882,7 @@
 
         function buildRouteCandidatesFromCache(routes) {
           routeCandidates.straight = pickStraightestRoute(routes) || routes[0] || null;
-          routeCandidates.distance = pickShortestRouteWithinCorridor(routes, currentPos, destPos) || routes[0] || null;
+          routeCandidates.distance = pickShortestRoute(routes) || routes[0] || null;
           routeCandidates.wide = pickWidestRoute(routes) || routes[0] || null;
         }
 
@@ -2088,12 +1912,9 @@
           var modeLabel = ROUTE_MODE_LABELS[effectiveMode] || '直進優先';
           var turns = Math.round(countRouteTurns(candidate));
           routeConfirmedLabel = modeLabel + '/折' + turns;
-          updateVirtualCorridorStatus();
           refreshHudStatus();
-          setGuideText(
-            modeLabel + 'ルート（総距離 ' + formatKm(candidate.distance || 0) + ' / 折 ' + turns + '回）',
-            false
-          );
+          guideTextEl.textContent =
+            modeLabel + 'ルート（総距離 ' + formatKm(candidate.distance || 0) + ' / 折 ' + turns + '回）';
 
           updateDistanceSummary();
           checkGuidance();
@@ -2102,52 +1923,34 @@
           }
         }
 
-        function handleRouteResponse(d, prevFetchTime, isReroute, onEmpty) {
+        function buildRouteCoordsParam() {
+          var pts = [currentPos];
+          for (var i = 0; i < viaPoints.length; i++) pts.push(viaPoints[i]);
+          pts.push(destPos);
+          var segs = [];
+          for (var j = 0; j < pts.length; j++) {
+            segs.push(pts[j][1].toFixed(6) + ',' + pts[j][0].toFixed(6));
+          }
+          return segs.join(';');
+        }
+
+        function handleRouteResponse(d, prevFetchTime, isReroute) {
+          isFetchingRoute = false;
           var routes = (d && d.routes) ? d.routes : [];
           if (!routes.length) {
-            if (onEmpty) {
-              onEmpty((d && d.code) ? d.code : 'ルートなし');
-              return;
-            }
-            isFetchingRoute = false;
             lastRouteError = (d && d.code) ? d.code : 'ルートなし';
             lastRouteFailTime = new Date().getTime();
             lastRouteFetchTime = prevFetchTime;
             routeConfirmedLabel = '';
-            setGuideText('ルート取得不可（' + lastRouteError + '）', true);
+            guideTextEl.textContent = 'ルート取得不可（' + lastRouteError + '）';
             refreshHudStatus();
             updateDistanceSummary();
             return;
           }
-          isFetchingRoute = false;
           cachedRoutes = routes;
           buildRouteCandidatesFromCache(routes);
           lastRouteFailTime = 0;
           applySelectedRoute(selectedRouteMode, !isReroute);
-        }
-
-        function requestRouteWithFallback(coordsParam, altParam, prevFetchTime, isReroute, onAllFail) {
-          var url = SERVICE_CONFIG.routeUrlTemplate
-            .replace('{coords}', coordsParam)
-            .replace('{alternatives}', altParam);
-
-          xhrJsonGet(url, 12000, function (d) {
-            handleRouteResponse(d, prevFetchTime, isReroute, function (emptyCode) {
-              onAllFail('1次:' + emptyCode + ' / 2次:空', url);
-            });
-          }, function (reason1) {
-            var primaryErr = reason1 || '1次失敗';
-            setStatus('1次失敗 -> 2次試行中');
-            var fallbackUrl = SERVICE_CONFIG.routeFallbackUrlTemplate.replace('{coords}', coordsParam);
-            xhrJsonGet(fallbackUrl, 12000, function (d2) {
-              handleRouteResponse(d2, prevFetchTime, isReroute, function (emptyCode2) {
-                onAllFail('1次:' + primaryErr + ' / 2次:' + emptyCode2, url);
-              });
-            }, function (reason2) {
-              var secondaryErr = reason2 || '2次失敗';
-              onAllFail('1次:' + primaryErr + ' / 2次:' + secondaryErr, url);
-            }, 0);
-          }, 1);
         }
 
         function fetchRouteChoices(force, isReroute) {
@@ -2168,38 +1971,29 @@
           lastRouteError = '';
           setStatus((ROUTE_MODE_LABELS[selectedRouteMode] || '直進優先') + 'ルート検索中...');
 
-          var straightDist = calcDistance(currentPos[0], currentPos[1], destPos[0], destPos[1]);
-          var useVirtualLine = (selectedRouteMode === 'distance') &&
-            (!viaPoints || !viaPoints.length) &&
-            (straightDist > VIRTUAL_STEP_METERS) &&
-            (straightDist <= VIRTUAL_MAX_DISTANCE_METERS);
+          var coordsParam = buildRouteCoordsParam();
+          var altParam = viaPoints.length > 0 ? 'false' : 'true';
+          var url = SERVICE_CONFIG.routeUrlTemplate
+            .replace('{coords}', coordsParam)
+            .replace('{alternatives}', altParam);
 
-          var normalCoords = buildRouteCoordsParam();
-          var normalAlt = viaPoints.length > 0 ? 'false' : 'true';
-
-          function finishFail(diagText, failedUrl) {
-            isFetchingRoute = false;
-            lastRouteError = diagText;
-            lastRouteFailTime = new Date().getTime();
-            lastRouteFetchTime = prevFetchTime;
-            routeConfirmedLabel = '';
-            setGuideText('ルート取得不可（' + lastRouteError + '）', true);
-            if (window.console && window.console.warn) {
-              try { window.console.warn('[OSRM_DIAG]', lastRouteError, failedUrl); } catch (e) {}
-            }
-            refreshHudStatus();
-            updateDistanceSummary();
-          }
-
-          if (useVirtualLine) {
-            var virtualCoords = buildVirtualRouteCoordsParam();
-            requestRouteWithFallback(virtualCoords, 'false', prevFetchTime, isReroute, function () {
-              setStatus('仮想ライン不可 -> 通常探索中');
-              requestRouteWithFallback(normalCoords, normalAlt, prevFetchTime, isReroute, finishFail);
-            });
-          } else {
-            requestRouteWithFallback(normalCoords, normalAlt, prevFetchTime, isReroute, finishFail);
-          }
+          xhrJsonGet(url, 12000, function (d) {
+            handleRouteResponse(d, prevFetchTime, isReroute);
+          }, function (reason) {
+            var fallbackUrl = SERVICE_CONFIG.routeFallbackUrlTemplate.replace('{coords}', coordsParam);
+            xhrJsonGet(fallbackUrl, 12000, function (d2) {
+              handleRouteResponse(d2, prevFetchTime, isReroute);
+            }, function () {
+              isFetchingRoute = false;
+              lastRouteError = reason || '取得不可';
+              lastRouteFailTime = new Date().getTime();
+              lastRouteFetchTime = prevFetchTime;
+              routeConfirmedLabel = '';
+              guideTextEl.textContent = 'ルート取得不可（' + lastRouteError + '）';
+              refreshHudStatus();
+              updateDistanceSummary();
+            }, 0);
+          }, 1);
         }
 
         function updateDirectInfo() {
@@ -2246,7 +2040,7 @@
             }
           } else {
             pendingRouteAfterGps = true;
-            setGuideText('GPS取得中... 自車位置に戻り案内を開始します', false);
+            guideTextEl.textContent = 'GPS取得中... 自車位置に戻り案内を開始します';
             ensureTracking(announce);
           }
         }
@@ -2265,7 +2059,6 @@
           routeSteps = [];
           remainingRouteMeters = null;
           routeConfirmedLabel = '';
-          virtualCorridorStatus = '';
           if (currentPos) {
             map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
           } else {
@@ -2275,7 +2068,7 @@
 
         function addViaPointFromPendingTap() {
           if (!pendingTapPos) {
-            setGuideText('先に地図上をタップまたは検索してから「経由」を押してください', false);
+            guideTextEl.textContent = '先に地図上をタップまたは検索してから「経由」を押してください';
             setStatus('経由位置未選択');
             return;
           }
@@ -2289,10 +2082,10 @@
 
           if (currentPos && destPos) {
             fetchRouteChoices(true, true);
-            setGuideText('経由地を追加しました（経由' + viaPoints.length + '件）', false);
+            guideTextEl.textContent = '経由地を追加しました（経由' + viaPoints.length + '件）';
             speak('経由地を追加しました');
           } else {
-            setGuideText('経由地を追加（現在地と目的地を設定するとルート反映）', false);
+            guideTextEl.textContent = '経由地を追加（現在地と目的地を設定するとルート反映）';
           }
         }
 
@@ -2303,7 +2096,6 @@
           updateViaButtonState();
           destLabel = trimText(label) || (lat.toFixed(5) + ', ' + lng.toFixed(5));
           offRouteCount = 0;
-          virtualCorridorStatus = '';
           autoZoomActive = false;
           savedZoomBeforeTurn = null;
           cachedRoutes = [];
@@ -2335,9 +2127,9 @@
             map.setView(destPos, viewZoom, { animate: false });
             scheduleCenterDashUpdate();
             if (currentPos && calcDistance(currentPos[0], currentPos[1], lat, lng) >= LONG_DISTANCE_THRESHOLD_METERS) {
-              setGuideText('100km超のため約10km縮尺で表示。「ルート」で開始', false);
+              guideTextEl.textContent = '100km超のため約10km縮尺で表示。「ルート」で開始';
             } else {
-              setGuideText('目的地を確認。「ルート」でナビ開始', false);
+              guideTextEl.textContent = '目的地を確認。「ルート」でナビ開始';
             }
             setStatus('目的地を設定しました');
           }
@@ -2383,17 +2175,17 @@
             if (idx >= queries.length) {
               hideSearchCandidates();
               if (lastError) {
-                setGuideText('検索通信エラー（' + lastError + '）', true);
+                guideTextEl.textContent = '検索通信エラー（' + lastError + '）';
                 setStatus('検索エラー: ' + lastError);
               } else {
-                setGuideText('検索みつかりません', false);
+                guideTextEl.textContent = '検索みつかりません';
                 setStatus('検索みつかりません');
                 focusCurrentPositionOnce();
               }
               return;
             }
             var q = queries[idx++];
-            setGuideText('検索中: ' + q, false);
+            guideTextEl.textContent = '検索中: ' + q;
             var url = SERVICE_CONFIG.addressSearchUrl.replace('{q}', encodeURIComponent(q));
             xhrJsonGet(url, 10000, function (list) {
               if (!list || !list.length) {
@@ -2408,7 +2200,7 @@
               searchCandidateItems = items;
               selectedCandidateIndex = 0;
               renderSearchCandidates();
-              setGuideText(items.length + '件の候補からタップで選択', false);
+              guideTextEl.textContent = items.length + '件の候補からタップで選択';
             }, function (reason) {
               lastError = reason || '失敗';
               tryQuery();
@@ -2464,7 +2256,7 @@
           var step = routeSteps[nearestIdx];
           var actionText = buildStepText(step);
           turnArrowEl.textContent = getTurnArrow(step);
-          setGuideText(formatKm(nearestDist) + ' 先 ' + actionText, false);
+          guideTextEl.textContent = formatKm(nearestDist) + ' 先 ' + actionText;
           if (nearestDist <= 150 && nearestDist > 40 && !spokenStepMap[nearestIdx + '_150']) {
             spokenStepMap[nearestIdx + '_150'] = true;
             speak('およそ' + formatKm(nearestDist) + '先、' + actionText);
@@ -2515,7 +2307,6 @@
           }
           var hText = (typeof c.heading === 'number' && !isNaN(c.heading)) ? ' ' + bearingToText(c.heading) : '';
           gpsAccuracyText = '精度±' + acc + 'm' + hText;
-          updateVirtualCorridorStatus();
           if (!isFetchingRoute) {
             refreshHudStatus();
           }
@@ -2612,7 +2403,6 @@
           autoZoomActive = false;
           savedZoomBeforeTurn = null;
           routeConfirmedLabel = '';
-          virtualCorridorStatus = '';
           pendingTapPos = null;
           viaPoints = [];
           clearViaMarkers();
@@ -2636,7 +2426,7 @@
           if (destMarker) { map.removeLayer(destMarker); destMarker = null; }
           searchInput.value = '';
           turnArrowEl.textContent = '・';
-          setGuideText('「現在地」でGPS取得、「検索」で目的地を指定', false);
+          guideTextEl.textContent = '「現在地」でGPS取得、「検索」で目的地を指定';
           destInfoEl.textContent = '目的地: 未設定';
           distSummaryEl.textContent = '直線 -- km / 残 -- km';
           refreshHudStatus();
@@ -2731,12 +2521,12 @@
           updateViaButtonState();
 
           if (navActive && destPos) {
-            setGuideText('タップ位置を控えました。「経由」で経由地追加', false);
+            guideTextEl.textContent = 'タップ位置を控えました。「経由」で経由地追加';
             setStatus('経由候補あり');
             reverseGeocodeAddress(lat, lng, function (addr) {
               if (addr && navActive && pendingTapPos &&
                   Math.abs(pendingTapPos[0] - lat) < 0.00001 && Math.abs(pendingTapPos[1] - lng) < 0.00001) {
-                setGuideText(addr + ' を経由候補に控えました', false);
+                guideTextEl.textContent = addr + ' を経由候補に控えました';
               }
             });
             return;
@@ -2744,7 +2534,7 @@
 
           var fallbackLabel = '地図 ' + lat.toFixed(4) + ',' + lng.toFixed(4);
           setDestination(lat, lng, fallbackLabel, false);
-          setGuideText('目的地を設定。「ルート」でナビ開始', false);
+          guideTextEl.textContent = '目的地を設定。「ルート」でナビ開始';
 
           reverseGeocodeAddress(lat, lng, function (addr) {
             if (!addr || !destPos) return;
@@ -2787,6 +2577,7 @@
           }, passiveSupported ? { passive: true } : false);
         }
 
+        // 起動時の初期表示：キャッシュがあれば濃いグレーで自車位置中心、なければ東京都庁
         var initialCached = loadCachedPosition();
         if (initialCached) {
           currentPos = [initialCached.pos[0], initialCached.pos[1]];
