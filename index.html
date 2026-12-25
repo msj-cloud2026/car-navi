@@ -2370,10 +2370,8 @@
           saveSearchHistory(normalized);
 
           var queries = [normalized];
-          if (!hasPrefecture(normalized)) queries.push(DEFAULT_PREFECTURE + normalized);
-          var shortened = normalized.replace(/-[0-9]+$/, '');
-          if (shortened && shortened !== normalized && shortened.indexOf('-') !== -1) {
-            queries.push(shortened);
+          if (!hasPrefecture(normalized)) {
+            queries.push(DEFAULT_PREFECTURE + normalized);
           }
 
           var idx = 0;
@@ -2395,7 +2393,7 @@
             var q = queries[idx++];
             setGuideText('検索中: ' + q, false);
             var url = SERVICE_CONFIG.addressSearchUrl.replace('{q}', encodeURIComponent(q));
-            xhrJsonGet(url, 10000, function (list) {
+            xhrJsonGet(url, 7000, function (list) {
               if (!list || !list.length) {
                 tryQuery();
                 return;
@@ -2412,7 +2410,7 @@
             }, function (reason) {
               lastError = reason || '失敗';
               tryQuery();
-            }, 1);
+            }, 0);
           }
 
           tryQuery();
