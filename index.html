@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="theme-color" content="#1b2631">
-  <title>軽量車載ナビ（候補選択・経由対応・検索履歴・レガシー互換版・診断ログ・下道45度制限）</title>
+  <title>軽量車載ナビ（候補選択・経由対応・検索履歴・レガシー互換版・診断ログ・下道45度制限・交差点加点）</title>
   <link id="leafletCss" rel="stylesheet" href="">
   <style>
     html, body {
@@ -1881,6 +1881,7 @@
         function scoreLocalRouteApprox(route) {
           var score = 0;
           var totalSteps = 0;
+          var intersections = 0;
           var legs = (route && route.legs) || [];
           var highwayKeywords = ['国道', 'バイパス', '高速', '自動車道', 'highway', 'motorway', 'trunk'];
           for (var i = 0; i < legs.length; i++) {
@@ -1892,6 +1893,10 @@
               var mod = m.modifier || '';
               var name = String(st.name || '').toLowerCase();
               var dist = st.distance || 0;
+
+              if (m.type === 'turn' || m.type === 'fork' || m.type === 'end of road' || m.type === 'roundabout') {
+                intersections += 1;
+              }
 
               if (dist < 150) score += 4;
               else if (dist < 300) score += 2.5;
@@ -1907,7 +1912,7 @@
               if (mod === 'uturn') score -= 8;
             }
           }
-          score += totalSteps * 0.8;
+          score += totalSteps * 0.8 + intersections * 2.0;
           return score;
         }
 
