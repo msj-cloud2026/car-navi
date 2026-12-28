@@ -654,6 +654,7 @@
 
         var WEATHER_INTERVAL_MS = 1800000;
         var RAIN_RADAR_ZOOM = 7;
+        var RAIN_SWITCH_GUARD_MS = 1500;
 
         var ROUTE_MODE_LABELS = {
           straight: '直進優先',
@@ -796,6 +797,7 @@
         var savedFollowModeBeforeRain = null;
         var rainAutoZooming = false;
         var rainSuspendedByNavZoom = false;
+        var rainSwitchingUntilMs = 0;
         var prevZoomForRain = map.getZoom();
 
         var searchPopup = document.getElementById('searchPopup');
@@ -1889,6 +1891,14 @@
 
         updateWeatherIfNeeded(true);
 
+        function markRainSwitching() {
+          rainSwitchingUntilMs = (new Date().getTime()) + RAIN_SWITCH_GUARD_MS;
+        }
+
+        function isInRainSwitchGuard() {
+          return (new Date().getTime()) < rainSwitchingUntilMs;
+        }
+
         function updateWeatherHudState() {
           if (!weatherHudEl) return;
           weatherHudEl.className = rainEnabled ? 'rain-on' : '';
@@ -1897,6 +1907,7 @@
 
         function setMapZoomForRain(targetZoom) {
           rainAutoZooming = true;
+          markRainSwitching();
           try {
             map.setView(map.getCenter(), targetZoom, { animate: false });
           } catch (e) {}
@@ -1905,6 +1916,7 @@
         }
 
         function setRainRadarOff(restoreZoom, statusMsg) {
+          markRainSwitching();
           rainEnabled = false;
           updateWeatherHudState();
           if (rainTimer) {
@@ -1973,6 +1985,7 @@
         }
 
         function enableRainRadar(saveZoom, statusMsg) {
+          markRainSwitching();
           var curZoom = map.getZoom();
           if (saveZoom) {
             savedZoomBeforeRain = curZoom;
@@ -2004,6 +2017,7 @@
         if (weatherHudEl) {
           weatherHudEl.addEventListener('click', function (e) {
             if (e && e.stopPropagation) e.stopPropagation();
+            if (e && e.cancelable && e.preventDefault) e.preventDefault();
             unlockAudio();
             toggleRainRadar();
           });
@@ -2877,7 +2891,7 @@
 
         map.on('zoomend', function () {
           var nowZoom = map.getZoom();
-          if (!rainAutoZooming && rainEnabled && nowZoom > prevZoomForRain) {
+          if (!rainAutoZooming && !isInRainSwitchGuard() && rainEnabled && nowZoom > prevZoomForRain) {
             rainSuspendedByNavZoom = false;
             savedZoomBeforeRain = null;
             savedFollowModeBeforeRain = null;
@@ -2983,3 +2997,4 @@
   </script>
 </body>
 </html>
+```[cite: 1]
