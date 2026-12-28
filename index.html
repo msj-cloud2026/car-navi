@@ -299,7 +299,7 @@
       position: absolute;
       left: 10px;
       bottom: 10px;
-      max-width: 62%;
+      max-width: 48%;
       z-index: 900;
       pointer-events: none;
       background: rgba(15, 23, 30, 0.88);
@@ -336,19 +336,19 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    #weatherHud, #weatherIcon, #weatherText {
-      -webkit-user-select: none;
-      user-select: none;
-      -webkit-touch-callout: none;
-      touch-action: manipulation;
-    }
-    #weatherHud {
+    #rightHudGroup {
       position: absolute;
       right: 10px;
       bottom: 10px;
       z-index: 900;
-      pointer-events: auto;
-      cursor: pointer;
+      display: -webkit-flex;
+      display: flex;
+      -webkit-align-items: center;
+      align-items: center;
+      pointer-events: none;
+    }
+    #weatherHud {
+      pointer-events: none;
       background: rgba(15, 23, 30, 0.88);
       border: 1px solid #455a64;
       border-radius: 8px;
@@ -360,21 +360,45 @@
       -webkit-align-items: center;
       align-items: center;
       line-height: 1.2;
-      -webkit-tap-highlight-color: rgba(79, 195, 247, 0.3);
-    }
-    #weatherHud.rain-on {
-      border-color: #4fc3f7;
-      box-shadow: 0 0 0 1px #4fc3f7, 0 2px 8px rgba(0, 0, 0, 0.55);
+      margin-right: 6px;
     }
     #weatherIcon {
-      font-size: 20px;
-      margin-right: 6px;
+      font-size: 18px;
+      margin-right: 5px;
     }
     #weatherText {
       font-size: 12px;
       font-weight: bold;
       color: #eceff1;
       white-space: nowrap;
+    }
+    #rainBtn {
+      -webkit-flex: 0 0 auto;
+      flex: 0 0 auto;
+      width: auto;
+      min-width: 64px;
+      height: 38px;
+      margin-left: 0;
+      padding: 0 10px;
+      border: 1px solid #4fc3f7;
+      border-radius: 8px;
+      background: rgba(1, 87, 155, 0.92);
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: bold;
+      pointer-events: auto;
+      cursor: pointer;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: rgba(79, 195, 247, 0.35);
+    }
+    #rainBtn.rain-on {
+      background: #0288d1;
+      border-color: #80d8ff;
+      box-shadow: 0 0 0 1px #80d8ff, 0 2px 8px rgba(0, 0, 0, 0.55);
     }
     #compass {
       position: absolute;
@@ -509,9 +533,12 @@
       <div id="distSummary">直線 -- km / 残 -- km</div>
       <div id="status">待機中</div>
     </div>
-    <div id="weatherHud" aria-label="現在地の天気（タップで雨雲レーダー切替）" aria-pressed="false">
-      <span id="weatherIcon">・</span>
-      <span id="weatherText">--℃</span>
+    <div id="rightHudGroup">
+      <div id="weatherHud" aria-label="現在地の天気">
+        <span id="weatherIcon">・</span>
+        <span id="weatherText">--℃</span>
+      </div>
+      <button id="rainBtn" type="button" aria-pressed="false">雨雲</button>
     </div>
     <div id="compass" aria-label="方位 北">
       <span id="compassNeedle">▲</span>
@@ -805,7 +832,7 @@
         var rainSuspendedByNavZoom = false;
         var rainSwitchingUntilMs = 0;
         var prevZoomForRain = map.getZoom();
-        var lastWeatherTouchMs = 0;
+        var lastRainTouchMs = 0;
 
         var searchPopup = document.getElementById('searchPopup');
         var searchRow = document.getElementById('searchRow');
@@ -830,6 +857,7 @@
         var weatherHudEl = document.getElementById('weatherHud');
         var weatherIconEl = document.getElementById('weatherIcon');
         var weatherTextEl = document.getElementById('weatherText');
+        var rainBtnEl = document.getElementById('rainBtn');
         var locBtn = document.getElementById('locBtn');
         var compassNeedleEl = document.getElementById('compassNeedle');
 
@@ -1907,9 +1935,14 @@
         }
 
         function updateWeatherHudState() {
-          if (!weatherHudEl) return;
-          weatherHudEl.className = rainEnabled ? 'rain-on' : '';
-          weatherHudEl.setAttribute('aria-pressed', rainEnabled ? 'true' : 'false');
+          if (weatherHudEl) {
+            weatherHudEl.className = rainEnabled ? 'rain-on' : '';
+          }
+          if (rainBtnEl) {
+            rainBtnEl.className = rainEnabled ? 'rain-on' : '';
+            rainBtnEl.setAttribute('aria-pressed', rainEnabled ? 'true' : 'false');
+            rainBtnEl.textContent = rainEnabled ? '雨雲ON' : '雨雲';
+          }
         }
 
         function setMapZoomForRain(targetZoom) {
@@ -2021,26 +2054,22 @@
           }
         }
 
-        function handleWeatherToggle(e) {
+        function handleRainButtonToggle(e) {
           if (e && e.stopPropagation) e.stopPropagation();
           if (e && e.cancelable && e.preventDefault) e.preventDefault();
           unlockAudio();
           toggleRainRadar();
         }
 
-        if (weatherHudEl) {
-          weatherHudEl.addEventListener('touchstart', function (e) {
-            if (e && e.cancelable && e.preventDefault) e.preventDefault();
+        if (rainBtnEl) {
+          rainBtnEl.addEventListener('touchend', function (e) {
+            lastRainTouchMs = new Date().getTime();
+            handleRainButtonToggle(e);
           }, passiveSupported ? { passive: false } : false);
 
-          weatherHudEl.addEventListener('touchend', function (e) {
-            lastWeatherTouchMs = new Date().getTime();
-            handleWeatherToggle(e);
-          }, passiveSupported ? { passive: false } : false);
-
-          weatherHudEl.addEventListener('click', function (e) {
-            if ((new Date().getTime()) - lastWeatherTouchMs < 400) return;
-            handleWeatherToggle(e);
+          rainBtnEl.addEventListener('click', function (e) {
+            if ((new Date().getTime()) - lastRainTouchMs < 400) return;
+            handleRainButtonToggle(e);
           });
         }
 
@@ -2830,6 +2859,7 @@
 
         loadSearchHistory();
         updateRouteButtonState();
+        updateWeatherHudState();
 
         routeBtn.addEventListener('click', function () {
           unlockAudio();
