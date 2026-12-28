@@ -12,8 +12,10 @@
       padding: 0;
       width: 100%;
       height: 100%;
+      height: 100dvh;
       overflow: hidden;
       font-family: sans-serif;
+      font-size: 12px;
       background: #111;
       color: #fff;
     }
@@ -22,10 +24,11 @@
       top: 0;
       left: 0;
       right: 0;
-      min-height: 66px;
+      height: 52px;
+      min-height: 52px;
       background: #1b2631;
       border-bottom: 1px solid #333;
-      padding: 6px 10px;
+      padding: 4px 8px;
       box-sizing: border-box;
       z-index: 1000;
     }
@@ -38,17 +41,17 @@
       min-width: 0;
     }
     #turnArrow {
-      width: 48px;
-      height: 48px;
-      line-height: 48px;
+      width: 38px;
+      height: 38px;
+      line-height: 38px;
       text-align: center;
-      font-size: 30px;
+      font-size: 22px;
       font-weight: 900;
       color: #ffffff;
       background: #7f0000;
       border: 2px solid #ff5252;
-      border-radius: 8px;
-      margin-right: 10px;
+      border-radius: 7px;
+      margin-right: 8px;
       -webkit-flex-shrink: 0;
       flex-shrink: 0;
     }
@@ -58,7 +61,7 @@
       min-width: 0;
     }
     #guideText {
-      font-size: 14px;
+      font-size: 12px;
       font-weight: bold;
       color: #ffeb3b;
       white-space: nowrap;
@@ -66,17 +69,17 @@
       text-overflow: ellipsis;
     }
     #guideText.diag-wrap {
-      font-size: 11px;
-      line-height: 1.25;
+      font-size: 10px;
+      line-height: 1.2;
       white-space: normal;
       overflow: visible;
       text-overflow: clip;
       word-break: break-all;
     }
     #destInfo {
-      font-size: 12px;
+      font-size: 11px;
       color: #cfd8dc;
-      margin-top: 2px;
+      margin-top: 1px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -84,47 +87,45 @@
     #searchPopup, #routePopup {
       display: none;
       position: absolute;
-      left: 8px;
-      right: 8px;
-      bottom: 76px;
-      max-height: calc(100% - 152px);
+      left: 6px;
+      right: 6px;
+      bottom: 58px;
+      max-height: calc(100dvh - 118px);
       overflow-y: auto;
       -webkit-overflow-scrolling: touch;
       z-index: 1150;
       background: rgba(15, 23, 30, 0.97);
       border: 2px solid #4fc3f7;
       border-radius: 8px;
-      padding: 8px;
+      padding: 6px;
       box-sizing: border-box;
       box-shadow: 0 6px 16px rgba(0, 0, 0, 0.7);
     }
     #routeTitle {
-      font-size: 12px;
+      font-size: 11px;
       color: #cfd8dc;
-      margin-bottom: 6px;
+      margin-bottom: 4px;
     }
     #routeChoiceRow {
       display: -webkit-flex;
       display: flex;
-      -webkit-flex-wrap: wrap;
-      flex-wrap: wrap;
       -webkit-align-items: center;
       align-items: center;
+      gap: 4px;
       min-width: 0;
     }
     .route-choice-btn {
       -webkit-flex: 1 1 0%;
       flex: 1 1 0%;
-      min-width: 68px;
-      height: 44px;
-      margin-left: 4px;
-      margin-bottom: 4px;
+      min-width: 0;
+      height: 34px;
+      margin: 0;
       padding: 0 2px;
       background: #263238;
       border: 1px solid #607d8b;
-      font-size: 11px;
+      font-size: 10px;
+      box-sizing: border-box;
     }
-    .route-choice-btn:first-child { margin-left: 0; }
     .route-choice-btn.active {
       background: #01579b;
       border-color: #80d8ff;
@@ -142,18 +143,19 @@
     }
     #routeCloseBtn {
       width: 100%;
-      height: 40px;
+      height: 32px;
       margin-left: 0;
       background: #455a64;
+      font-size: 11px;
     }
     #orsMapKeyModal {
       display: none;
       position: absolute;
-      left: 12px;
-      right: 12px;
-      top: 14px;
+      left: 10px;
+      right: 10px;
+      top: 10px;
       z-index: 1200;
-      padding: 10px;
+      padding: 8px;
       border-radius: 8px;
       border: 2px solid #4fc3f7;
       background: rgba(15, 23, 30, 0.96);
@@ -164,34 +166,34 @@
       display: block;
     }
     .ors-modal-title {
-      font-size: 12px;
+      font-size: 11px;
       font-weight: bold;
       color: #ffeb3b;
-      margin-bottom: 6px;
+      margin-bottom: 5px;
     }
     #orsKeyInput {
       width: 100%;
-      height: 38px;
-      padding: 0 10px;
+      height: 34px;
+      padding: 0 8px;
       border: 1px solid #546e7a;
       border-radius: 6px;
       background: #0b1116;
       color: #fff;
-      font-size: 13px;
+      font-size: 12px;
       box-sizing: border-box;
     }
     .ors-modal-actions {
       display: -webkit-flex;
       display: flex;
-      margin-top: 8px;
-      gap: 6px;
+      margin-top: 6px;
+      gap: 5px;
     }
     .ors-modal-actions button {
       -webkit-flex: 1 1 0%;
       flex: 1 1 0%;
-      height: 36px;
+      height: 32px;
       margin-left: 0;
-      font-size: 12px;
+      font-size: 11px;
     }
     .ors-save { background: #00796b; }
     .ors-clear { background: #b71c1c; }
@@ -206,41 +208,44 @@
     #searchInput {
       -webkit-flex: 1 1 auto;
       flex: 1 1 auto;
-      height: 40px;
-      padding: 0 10px;
+      height: 34px;
+      padding: 0 8px;
       border: 1px solid #546e7a;
       border-radius: 6px;
       background: #0b1116;
       color: #fff;
-      font-size: 14px;
+      font-size: 13px;
       box-sizing: border-box;
       min-width: 0;
     }
     #searchSubmitBtn {
-      min-width: 58px;
-      height: 40px;
-      margin-left: 5px;
+      min-width: 48px;
+      height: 34px;
+      margin-left: 4px;
       background: #0277bd;
+      font-size: 11px;
     }
     #searchHistoryBtn {
-      min-width: 58px;
-      height: 40px;
-      margin-left: 5px;
+      min-width: 48px;
+      height: 34px;
+      margin-left: 4px;
       background: #00695c;
+      font-size: 11px;
     }
     #searchHistoryBtn.active {
       box-shadow: inset 0 0 0 2px #80cbc4;
     }
     #searchCloseBtn {
-      min-width: 54px;
-      height: 40px;
-      margin-left: 5px;
+      min-width: 48px;
+      height: 34px;
+      margin-left: 4px;
       background: #455a64;
+      font-size: 11px;
     }
     #historyList {
       display: none;
-      margin-top: 8px;
-      max-height: 220px;
+      margin-top: 6px;
+      max-height: 180px;
       overflow-y: auto;
       border: 1px solid #37474f;
       border-radius: 6px;
@@ -252,32 +257,32 @@
       -webkit-align-items: center;
       align-items: center;
       width: 100%;
-      min-height: 42px;
+      min-height: 36px;
       margin: 0;
-      padding: 8px 10px;
+      padding: 6px 8px;
       border: none;
       border-bottom: 1px solid #263238;
       border-radius: 0;
       background: transparent;
       color: #eceff1;
-      font-size: 13px;
+      font-size: 12px;
       font-weight: normal;
       text-align: left;
       box-sizing: border-box;
     }
     .history-item:last-child { border-bottom: none; }
     .history-empty {
-      padding: 10px;
-      font-size: 12px;
+      padding: 8px;
+      font-size: 11px;
       color: #90a4ae;
       text-align: center;
     }
     #searchCandidates {
       display: none;
       position: absolute;
-      top: 66px;
-      left: 8px;
-      right: 8px;
+      top: 52px;
+      left: 6px;
+      right: 6px;
       z-index: 1100;
       background: rgba(15, 23, 30, 0.97);
       border: 2px solid #4fc3f7;
@@ -294,15 +299,15 @@
       -webkit-justify-content: space-between;
       justify-content: space-between;
       width: 100%;
-      min-height: 44px;
+      min-height: 38px;
       margin: 0;
-      padding: 8px 10px;
+      padding: 6px 8px;
       border: none;
       border-bottom: 1px solid #2c3e50;
       border-radius: 0;
       background: transparent;
       color: #eceff1;
-      font-size: 13px;
+      font-size: 12px;
       font-weight: normal;
       text-align: left;
       box-sizing: border-box;
@@ -320,35 +325,36 @@
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      padding-right: 8px;
+      padding-right: 6px;
     }
     .candidate-tag {
       -webkit-flex-shrink: 0;
       flex-shrink: 0;
-      font-size: 11px;
-      padding: 2px 6px;
+      font-size: 10px;
+      padding: 2px 5px;
       border-radius: 4px;
       background: #37474f;
       color: #ffeb3b;
     }
     #map {
       position: absolute;
-      top: 66px;
+      top: 52px;
       left: 0;
       right: 0;
-      bottom: 66px;
+      bottom: 52px;
       background: #222;
+      box-sizing: border-box;
     }
     .car-marker-wrap {
-      width: 32px;
-      height: 32px;
+      width: 28px;
+      height: 28px;
       pointer-events: none;
     }
     .car-arrow-rotator {
-      width: 32px;
-      height: 32px;
+      width: 28px;
+      height: 28px;
       text-align: center;
-      line-height: 32px;
+      line-height: 28px;
       -webkit-transform: rotate(0deg);
       transform: rotate(0deg);
       -webkit-transform-origin: 50% 50%;
@@ -356,22 +362,22 @@
     }
     #mapHud {
       position: absolute;
-      left: 10px;
-      bottom: 10px;
-      max-width: 62%;
+      left: 6px;
+      bottom: 6px;
+      max-width: calc(100% - 132px);
       z-index: 900;
       pointer-events: none;
       background: rgba(15, 23, 30, 0.88);
       border: 1px solid #455a64;
-      border-radius: 8px;
-      padding: 6px 10px;
+      border-radius: 7px;
+      padding: 4px 7px;
       box-sizing: border-box;
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
-      line-height: 1.35;
+      line-height: 1.3;
     }
     #centerDist {
       display: none;
-      font-size: 12px;
+      font-size: 11px;
       font-weight: bold;
       color: #29b6f6;
       white-space: nowrap;
@@ -380,7 +386,7 @@
       margin-bottom: 1px;
     }
     #distSummary {
-      font-size: 13px;
+      font-size: 11px;
       font-weight: bold;
       color: #4fc3f7;
       white-space: nowrap;
@@ -388,7 +394,7 @@
       text-overflow: ellipsis;
     }
     #status {
-      font-size: 11px;
+      font-size: 10px;
       color: #eceff1;
       margin-top: 1px;
       white-space: nowrap;
@@ -397,15 +403,16 @@
     }
     #weatherHud {
       position: absolute;
-      right: 10px;
-      bottom: 10px;
+      right: 6px;
+      bottom: 6px;
+      max-width: 120px;
       z-index: 900;
       pointer-events: auto;
       cursor: pointer;
       background: rgba(15, 23, 30, 0.88);
       border: 1px solid #455a64;
-      border-radius: 8px;
-      padding: 6px 10px;
+      border-radius: 7px;
+      padding: 4px 7px;
       box-sizing: border-box;
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
       display: -webkit-flex;
@@ -427,22 +434,22 @@
       background: rgba(38, 50, 56, 0.96);
     }
     #weatherIcon {
-      font-size: 20px;
-      margin-right: 6px;
+      font-size: 16px;
+      margin-right: 4px;
     }
     #weatherText {
-      font-size: 12px;
+      font-size: 11px;
       font-weight: bold;
       color: #eceff1;
       white-space: nowrap;
     }
     #compass {
       position: absolute;
-      top: 10px;
-      right: 10px;
-      width: 46px;
-      height: 46px;
-      border-radius: 23px;
+      top: 6px;
+      right: 6px;
+      width: 38px;
+      height: 38px;
+      border-radius: 19px;
       background: rgba(15, 23, 30, 0.88);
       border: 2px solid #cfd8dc;
       box-sizing: border-box;
@@ -450,12 +457,12 @@
       pointer-events: none;
       text-align: center;
       line-height: 1.05;
-      padding-top: 5px;
+      padding-top: 3px;
       box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
     }
     #compassNeedle {
       display: block;
-      font-size: 12px;
+      font-size: 10px;
       color: #ff5252;
       font-weight: 900;
       -webkit-transform: rotate(0deg);
@@ -465,7 +472,7 @@
     }
     #compassLabel {
       display: block;
-      font-size: 15px;
+      font-size: 12px;
       font-weight: 900;
       color: #ffffff;
       margin-top: 1px;
@@ -475,7 +482,7 @@
       left: 0;
       right: 0;
       bottom: 0;
-      height: 66px;
+      height: 52px;
       background: #181818;
       border-top: 1px solid #333;
       display: -webkit-flex;
@@ -484,7 +491,7 @@
       align-items: center;
       -webkit-justify-content: space-between;
       justify-content: space-between;
-      padding: 0 8px;
+      padding: 0 6px;
       box-sizing: border-box;
       z-index: 1000;
       min-width: 0;
@@ -503,12 +510,12 @@
       -webkit-flex: 1 1 0%;
       flex: 1 1 0%;
       min-width: 0;
-      height: 48px;
-      margin-left: 5px;
-      padding: 0 4px;
+      height: 38px;
+      margin-left: 4px;
+      padding: 0 2px;
       border: none;
       border-radius: 6px;
-      font-size: 12px;
+      font-size: 11px;
       font-weight: bold;
       color: #fff;
       background: #2e7d32;
@@ -526,27 +533,33 @@
     button.route-btn.open { background: #4527a0; box-shadow: inset 0 0 0 2px #80d8ff; }
 
     @media screen and (orientation: landscape) and (max-height: 540px) {
-      #topBar { right: 84px; }
-      #map { bottom: 0; right: 84px; }
-      #searchCandidates { right: 92px; }
-      #searchPopup, #routePopup { bottom: 10px; right: 94px; max-height: calc(100% - 86px); }
+      #topBar { right: 72px; }
+      #map { bottom: 0; right: 72px; }
+      #searchCandidates { right: 78px; }
+      #searchPopup, #routePopup {
+        bottom: 6px;
+        right: 78px;
+        max-height: calc(100dvh - 64px);
+      }
       #panel {
+        position: fixed;
         top: 0; right: 0; bottom: 0; left: auto;
-        width: 84px; height: auto;
+        width: 72px; height: auto;
         border-top: none; border-left: 1px solid #333;
-        padding: 8px 6px;
+        padding: 6px 4px;
       }
       .btn-group {
         -webkit-flex-direction: column;
         flex-direction: column;
+        gap: 4px;
         height: 100%; width: 100%;
       }
       #panel button {
         -webkit-flex: 1 1 0%; flex: 1 1 0%;
         width: 100%; height: auto; min-height: 0;
-        margin-left: 0; margin-top: 5px;
+        margin-left: 0; margin-top: 0;
+        font-size: 10px;
       }
-      #panel button:first-child { margin-top: 0; }
     }
   </style>
 </head>
@@ -779,7 +792,7 @@
         function refreshMapSizeLater() {
           setTimeout(function () {
             try { map.invalidateSize(false); } catch (e) {}
-          }, 150);
+          }, 200);
         }
         window.addEventListener('resize', refreshMapSizeLater);
         window.addEventListener('orientationchange', refreshMapSizeLater);
@@ -1628,7 +1641,7 @@
           var html =
             '<div class="car-marker-wrap">' +
               '<div class="car-arrow-rotator">' +
-                '<svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">' +
+                '<svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true">' +
                   '<polygon points="16,3 27,27 16,21 5,27" fill="' + fill + '" stroke="' + stroke + '" stroke-width="2.5" stroke-linejoin="round" />' +
                 '</svg>' +
               '</div>' +
@@ -1636,8 +1649,8 @@
           return L.divIcon({
             className: '',
             html: html,
-            iconSize: [32, 32],
-            iconAnchor: [16, 16]
+            iconSize: [28, 28],
+            iconAnchor: [14, 14]
           });
         }
 
@@ -3735,4 +3748,3 @@
   </script>
 </body>
 </html>
-```[cite: 1]
