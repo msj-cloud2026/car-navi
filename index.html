@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="theme-color" content="#1b2631">
-  <title>軽量車載ナビ（候補選択・経由対応・下道優先ORS・レガシー互換版）</title>
+  <title>軽量車載ナビ（候補選択・経由対応・検索履歴・レガシー互換版・診断ログ・仮想ライン・国道中継・重複除外）</title>
   <link id="leafletCss" rel="stylesheet" href="">
   <style>
     html, body {
@@ -12,10 +12,8 @@
       padding: 0;
       width: 100%;
       height: 100%;
-      height: 100dvh;
       overflow: hidden;
       font-family: sans-serif;
-      font-size: 12px;
       background: #111;
       color: #fff;
     }
@@ -24,11 +22,10 @@
       top: 0;
       left: 0;
       right: 0;
-      height: 52px;
-      min-height: 52px;
+      min-height: 66px;
       background: #1b2631;
       border-bottom: 1px solid #333;
-      padding: 4px 8px;
+      padding: 6px 10px;
       box-sizing: border-box;
       z-index: 1000;
     }
@@ -41,17 +38,17 @@
       min-width: 0;
     }
     #turnArrow {
-      width: 38px;
-      height: 38px;
-      line-height: 38px;
+      width: 48px;
+      height: 48px;
+      line-height: 48px;
       text-align: center;
-      font-size: 22px;
+      font-size: 30px;
       font-weight: 900;
       color: #ffffff;
       background: #7f0000;
       border: 2px solid #ff5252;
-      border-radius: 7px;
-      margin-right: 8px;
+      border-radius: 8px;
+      margin-right: 10px;
       -webkit-flex-shrink: 0;
       flex-shrink: 0;
     }
@@ -61,7 +58,7 @@
       min-width: 0;
     }
     #guideText {
-      font-size: 12px;
+      font-size: 14px;
       font-weight: bold;
       color: #ffeb3b;
       white-space: nowrap;
@@ -69,17 +66,17 @@
       text-overflow: ellipsis;
     }
     #guideText.diag-wrap {
-      font-size: 10px;
-      line-height: 1.2;
+      font-size: 11px;
+      line-height: 1.25;
       white-space: normal;
       overflow: visible;
       text-overflow: clip;
       word-break: break-all;
     }
     #destInfo {
-      font-size: 11px;
+      font-size: 12px;
       color: #cfd8dc;
-      margin-top: 1px;
+      margin-top: 2px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -87,117 +84,55 @@
     #searchPopup, #routePopup {
       display: none;
       position: absolute;
-      left: 6px;
-      right: 6px;
-      bottom: 58px;
-      max-height: calc(100dvh - 118px);
-      overflow-y: auto;
-      -webkit-overflow-scrolling: touch;
+      left: 8px;
+      right: 8px;
+      bottom: 76px;
       z-index: 1150;
       background: rgba(15, 23, 30, 0.97);
       border: 2px solid #4fc3f7;
       border-radius: 8px;
-      padding: 6px;
+      padding: 8px;
       box-sizing: border-box;
       box-shadow: 0 6px 16px rgba(0, 0, 0, 0.7);
     }
     #routeTitle {
-      font-size: 11px;
+      font-size: 12px;
       color: #cfd8dc;
-      margin-bottom: 4px;
+      margin-bottom: 6px;
     }
     #routeChoiceRow {
       display: -webkit-flex;
       display: flex;
       -webkit-align-items: center;
       align-items: center;
-      gap: 4px;
       min-width: 0;
     }
     .route-choice-btn {
       -webkit-flex: 1 1 0%;
       flex: 1 1 0%;
-      min-width: 0;
-      height: 34px;
-      margin: 0;
+      height: 44px;
+      margin-left: 5px;
       padding: 0 2px;
       background: #263238;
       border: 1px solid #607d8b;
-      font-size: 10px;
-      box-sizing: border-box;
+      font-size: 12px;
     }
+    .route-choice-btn:first-child { margin-left: 0; }
     .route-choice-btn.active {
       background: #01579b;
       border-color: #80d8ff;
       color: #ffffff;
       box-shadow: inset 0 0 0 1px #80d8ff;
     }
-    #avoidTollBtn.active {
-      background: #00695c;
-      border-color: #80cbc4;
-      color: #ffffff;
-      box-shadow: inset 0 0 0 1px #80cbc4;
-    }
     #routeCloseRow {
-      margin-top: 4px;
+      margin-top: 6px;
     }
     #routeCloseBtn {
       width: 100%;
-      height: 32px;
+      height: 40px;
       margin-left: 0;
       background: #455a64;
-      font-size: 11px;
     }
-    #orsMapKeyModal {
-      display: none;
-      position: absolute;
-      left: 10px;
-      right: 10px;
-      top: 10px;
-      z-index: 1200;
-      padding: 8px;
-      border-radius: 8px;
-      border: 2px solid #4fc3f7;
-      background: rgba(15, 23, 30, 0.96);
-      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.75);
-      box-sizing: border-box;
-    }
-    #orsMapKeyModal.open {
-      display: block;
-    }
-    .ors-modal-title {
-      font-size: 11px;
-      font-weight: bold;
-      color: #ffeb3b;
-      margin-bottom: 5px;
-    }
-    #orsKeyInput {
-      width: 100%;
-      height: 34px;
-      padding: 0 8px;
-      border: 1px solid #546e7a;
-      border-radius: 6px;
-      background: #0b1116;
-      color: #fff;
-      font-size: 12px;
-      box-sizing: border-box;
-    }
-    .ors-modal-actions {
-      display: -webkit-flex;
-      display: flex;
-      margin-top: 6px;
-      gap: 5px;
-    }
-    .ors-modal-actions button {
-      -webkit-flex: 1 1 0%;
-      flex: 1 1 0%;
-      height: 32px;
-      margin-left: 0;
-      font-size: 11px;
-    }
-    .ors-save { background: #00796b; }
-    .ors-clear { background: #b71c1c; }
-    .ors-close { background: #455a64; }
     #searchRow {
       display: -webkit-flex;
       display: flex;
@@ -208,44 +143,41 @@
     #searchInput {
       -webkit-flex: 1 1 auto;
       flex: 1 1 auto;
-      height: 34px;
-      padding: 0 8px;
+      height: 40px;
+      padding: 0 10px;
       border: 1px solid #546e7a;
       border-radius: 6px;
       background: #0b1116;
       color: #fff;
-      font-size: 13px;
+      font-size: 14px;
       box-sizing: border-box;
       min-width: 0;
     }
     #searchSubmitBtn {
-      min-width: 48px;
-      height: 34px;
-      margin-left: 4px;
+      min-width: 58px;
+      height: 40px;
+      margin-left: 5px;
       background: #0277bd;
-      font-size: 11px;
     }
     #searchHistoryBtn {
-      min-width: 48px;
-      height: 34px;
-      margin-left: 4px;
+      min-width: 58px;
+      height: 40px;
+      margin-left: 5px;
       background: #00695c;
-      font-size: 11px;
     }
     #searchHistoryBtn.active {
       box-shadow: inset 0 0 0 2px #80cbc4;
     }
     #searchCloseBtn {
-      min-width: 48px;
-      height: 34px;
-      margin-left: 4px;
+      min-width: 54px;
+      height: 40px;
+      margin-left: 5px;
       background: #455a64;
-      font-size: 11px;
     }
     #historyList {
       display: none;
-      margin-top: 6px;
-      max-height: 180px;
+      margin-top: 8px;
+      max-height: 220px;
       overflow-y: auto;
       border: 1px solid #37474f;
       border-radius: 6px;
@@ -257,32 +189,34 @@
       -webkit-align-items: center;
       align-items: center;
       width: 100%;
-      min-height: 36px;
+      min-height: 42px;
       margin: 0;
-      padding: 6px 8px;
+      padding: 8px 10px;
       border: none;
       border-bottom: 1px solid #263238;
       border-radius: 0;
       background: transparent;
       color: #eceff1;
-      font-size: 12px;
+      font-size: 13px;
       font-weight: normal;
       text-align: left;
       box-sizing: border-box;
     }
-    .history-item:last-child { border-bottom: none; }
+    .history-item:last-child {
+      border-bottom: none;
+    }
     .history-empty {
-      padding: 8px;
-      font-size: 11px;
+      padding: 10px;
+      font-size: 12px;
       color: #90a4ae;
       text-align: center;
     }
     #searchCandidates {
       display: none;
       position: absolute;
-      top: 52px;
-      left: 6px;
-      right: 6px;
+      top: 66px;
+      left: 8px;
+      right: 8px;
       z-index: 1100;
       background: rgba(15, 23, 30, 0.97);
       border: 2px solid #4fc3f7;
@@ -299,20 +233,22 @@
       -webkit-justify-content: space-between;
       justify-content: space-between;
       width: 100%;
-      min-height: 38px;
+      min-height: 44px;
       margin: 0;
-      padding: 6px 8px;
+      padding: 8px 10px;
       border: none;
       border-bottom: 1px solid #2c3e50;
       border-radius: 0;
       background: transparent;
       color: #eceff1;
-      font-size: 12px;
+      font-size: 13px;
       font-weight: normal;
       text-align: left;
       box-sizing: border-box;
     }
-    .candidate-item:last-child { border-bottom: none; }
+    .candidate-item:last-child {
+      border-bottom: none;
+    }
     .candidate-item.selected {
       background: #01579b;
       color: #ffffff;
@@ -325,36 +261,35 @@
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      padding-right: 6px;
+      padding-right: 8px;
     }
     .candidate-tag {
       -webkit-flex-shrink: 0;
       flex-shrink: 0;
-      font-size: 10px;
-      padding: 2px 5px;
+      font-size: 11px;
+      padding: 2px 6px;
       border-radius: 4px;
       background: #37474f;
       color: #ffeb3b;
     }
     #map {
       position: absolute;
-      top: 52px;
+      top: 66px;
       left: 0;
       right: 0;
-      bottom: 52px;
+      bottom: 66px;
       background: #222;
-      box-sizing: border-box;
     }
     .car-marker-wrap {
-      width: 28px;
-      height: 28px;
+      width: 32px;
+      height: 32px;
       pointer-events: none;
     }
     .car-arrow-rotator {
-      width: 28px;
-      height: 28px;
+      width: 32px;
+      height: 32px;
       text-align: center;
-      line-height: 28px;
+      line-height: 32px;
       -webkit-transform: rotate(0deg);
       transform: rotate(0deg);
       -webkit-transform-origin: 50% 50%;
@@ -362,22 +297,22 @@
     }
     #mapHud {
       position: absolute;
-      left: 6px;
-      bottom: 6px;
-      max-width: calc(100% - 132px);
+      left: 10px;
+      bottom: 10px;
+      max-width: 62%;
       z-index: 900;
       pointer-events: none;
       background: rgba(15, 23, 30, 0.88);
       border: 1px solid #455a64;
-      border-radius: 7px;
-      padding: 4px 7px;
+      border-radius: 8px;
+      padding: 6px 10px;
       box-sizing: border-box;
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
-      line-height: 1.3;
+      line-height: 1.35;
     }
     #centerDist {
       display: none;
-      font-size: 11px;
+      font-size: 12px;
       font-weight: bold;
       color: #29b6f6;
       white-space: nowrap;
@@ -386,7 +321,7 @@
       margin-bottom: 1px;
     }
     #distSummary {
-      font-size: 11px;
+      font-size: 13px;
       font-weight: bold;
       color: #4fc3f7;
       white-space: nowrap;
@@ -394,7 +329,7 @@
       text-overflow: ellipsis;
     }
     #status {
-      font-size: 10px;
+      font-size: 11px;
       color: #eceff1;
       margin-top: 1px;
       white-space: nowrap;
@@ -403,16 +338,15 @@
     }
     #weatherHud {
       position: absolute;
-      right: 6px;
-      bottom: 6px;
-      max-width: 120px;
+      right: 10px;
+      bottom: 10px;
       z-index: 900;
       pointer-events: auto;
       cursor: pointer;
       background: rgba(15, 23, 30, 0.88);
       border: 1px solid #455a64;
-      border-radius: 7px;
-      padding: 4px 7px;
+      border-radius: 8px;
+      padding: 6px 10px;
       box-sizing: border-box;
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
       display: -webkit-flex;
@@ -434,22 +368,22 @@
       background: rgba(38, 50, 56, 0.96);
     }
     #weatherIcon {
-      font-size: 16px;
-      margin-right: 4px;
+      font-size: 20px;
+      margin-right: 6px;
     }
     #weatherText {
-      font-size: 11px;
+      font-size: 12px;
       font-weight: bold;
       color: #eceff1;
       white-space: nowrap;
     }
     #compass {
       position: absolute;
-      top: 6px;
-      right: 6px;
-      width: 38px;
-      height: 38px;
-      border-radius: 19px;
+      top: 10px;
+      right: 10px;
+      width: 46px;
+      height: 46px;
+      border-radius: 23px;
       background: rgba(15, 23, 30, 0.88);
       border: 2px solid #cfd8dc;
       box-sizing: border-box;
@@ -457,12 +391,12 @@
       pointer-events: none;
       text-align: center;
       line-height: 1.05;
-      padding-top: 3px;
+      padding-top: 5px;
       box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
     }
     #compassNeedle {
       display: block;
-      font-size: 10px;
+      font-size: 12px;
       color: #ff5252;
       font-weight: 900;
       -webkit-transform: rotate(0deg);
@@ -472,7 +406,7 @@
     }
     #compassLabel {
       display: block;
-      font-size: 12px;
+      font-size: 15px;
       font-weight: 900;
       color: #ffffff;
       margin-top: 1px;
@@ -482,7 +416,7 @@
       left: 0;
       right: 0;
       bottom: 0;
-      height: 52px;
+      height: 66px;
       background: #181818;
       border-top: 1px solid #333;
       display: -webkit-flex;
@@ -491,7 +425,7 @@
       align-items: center;
       -webkit-justify-content: space-between;
       justify-content: space-between;
-      padding: 0 6px;
+      padding: 0 8px;
       box-sizing: border-box;
       z-index: 1000;
       min-width: 0;
@@ -510,12 +444,12 @@
       -webkit-flex: 1 1 0%;
       flex: 1 1 0%;
       min-width: 0;
-      height: 38px;
-      margin-left: 4px;
-      padding: 0 2px;
+      height: 48px;
+      margin-left: 5px;
+      padding: 0 4px;
       border: none;
       border-radius: 6px;
-      font-size: 11px;
+      font-size: 12px;
       font-weight: bold;
       color: #fff;
       background: #2e7d32;
@@ -533,33 +467,27 @@
     button.route-btn.open { background: #4527a0; box-shadow: inset 0 0 0 2px #80d8ff; }
 
     @media screen and (orientation: landscape) and (max-height: 540px) {
-      #topBar { right: 72px; }
-      #map { bottom: 0; right: 72px; }
-      #searchCandidates { right: 78px; }
-      #searchPopup, #routePopup {
-        bottom: 6px;
-        right: 78px;
-        max-height: calc(100dvh - 64px);
-      }
+      #topBar { right: 84px; }
+      #map { bottom: 0; right: 84px; }
+      #searchCandidates { right: 92px; }
+      #searchPopup, #routePopup { bottom: 10px; right: 94px; }
       #panel {
-        position: fixed;
         top: 0; right: 0; bottom: 0; left: auto;
-        width: 72px; height: auto;
+        width: 84px; height: auto;
         border-top: none; border-left: 1px solid #333;
-        padding: 6px 4px;
+        padding: 8px 6px;
       }
       .btn-group {
         -webkit-flex-direction: column;
         flex-direction: column;
-        gap: 4px;
         height: 100%; width: 100%;
       }
       #panel button {
         -webkit-flex: 1 1 0%; flex: 1 1 0%;
         width: 100%; height: auto; min-height: 0;
-        margin-left: 0; margin-top: 0;
-        font-size: 10px;
+        margin-left: 0; margin-top: 5px;
       }
+      #panel button:first-child { margin-top: 0; }
     }
   </style>
 </head>
@@ -577,21 +505,6 @@
   <div id="searchCandidates" role="listbox" aria-label="検索結果候補"></div>
 
   <div id="map">
-    <div id="orsMapKeyModal" role="dialog" aria-label="OpenRouteService APIキー入力">
-      <div class="ors-modal-title">下道優先には API キーが必要です</div>
-      <input
-        id="orsKeyInput"
-        type="password"
-        placeholder="OpenRouteService APIキーを入力"
-        autocomplete="off"
-        spellcheck="false"
-      >
-      <div class="ors-modal-actions">
-        <button id="orsKeySaveBtn" class="ors-save" type="button">保存して表示</button>
-        <button id="orsKeyClearBtn" class="ors-clear" type="button">削除</button>
-        <button id="orsKeyCloseBtn" class="ors-close" type="button">閉じる</button>
-      </div>
-    </div>
     <div id="mapHud">
       <div id="centerDist">中心 -- m</div>
       <div id="distSummary">直線 -- km / 残 -- km</div>
@@ -623,7 +536,6 @@
       <button id="routeStraightBtn" class="route-choice-btn active" type="button" data-mode="straight">直進優先</button>
       <button id="routeDistanceBtn" class="route-choice-btn" type="button" data-mode="distance">距離優先</button>
       <button id="routeWideBtn" class="route-choice-btn" type="button" data-mode="wide">広路優先</button>
-      <button id="avoidTollBtn" class="route-choice-btn" type="button" aria-pressed="false">下道優先</button>
     </div>
     <div id="routeCloseRow">
       <button id="routeCloseBtn" type="button">閉じる</button>
@@ -666,7 +578,6 @@
         reverseGeocodeUrl: 'https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress?lat={lat}&lon={lng}',
         routeUrlTemplate: 'https://router.project-osrm.org/route/v1/driving/{coords}?overview=full&geometries=geojson&steps=true&alternatives={alternatives}',
         routeFallbackUrlTemplate: 'https://router.project-osrm.org/route/v1/driving/{coords}?overview=simplified&geometries=geojson&steps=true&alternatives=false',
-        orsDirectionsUrl: 'https://api.openrouteservice.org/v2/directions/driving-car/geojson',
         weatherUrlTemplate: 'https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lng}&current=temperature_2m,weather_code&timezone=Asia%2FTokyo',
         rainViewerApiUrl: 'https://api.rainviewer.com/public/weather-maps.json',
         overpassUrl: 'https://overpass-api.de/api/interpreter'
@@ -730,10 +641,6 @@
         var LONG_DISTANCE_VIEW_METERS = 10000;
         var HISTORY_STORAGE_KEY = 'car_nav_search_history_v1';
         var LAST_POS_STORAGE_KEY = 'car_nav_last_pos_v1';
-        var ORS_KEY_STORAGE_KEY = 'car_nav_ors_api_key_v1';
-        var ORS_TOLL_STORAGE_KEY = 'car_nav_ors_avoid_toll_v1';
-        var ORS_COOLDOWN_429_MS = 600000;
-        var ORS_COOLDOWN_FAIL_MS = 180000;
         var MAX_HISTORY_ITEMS = 10;
 
         var CORRIDOR_MAX_DISTANCE_METERS = 30000;
@@ -792,7 +699,7 @@
         function refreshMapSizeLater() {
           setTimeout(function () {
             try { map.invalidateSize(false); } catch (e) {}
-          }, 200);
+          }, 150);
         }
         window.addEventListener('resize', refreshMapSizeLater);
         window.addEventListener('orientationchange', refreshMapSizeLater);
@@ -872,13 +779,6 @@
         var offRouteCount = 0;
         var virtualCorridorStatus = '';
 
-        var avoidTollEnabled = false;
-        var memoryOrsKey = '';
-        var orsCooldownUntilMs = 0;
-        var orsFailStreak = 0;
-        var orsStatusOverride = '';
-        var activeRouteEngineLabel = 'OSRM';
-
         var lastFixTimeMs = 0;
         var deadReckonTimer = null;
         var deadReckonStartedMs = 0;
@@ -932,12 +832,6 @@
         var routeBtn = document.getElementById('routeBtn');
         var routeCloseBtn = document.getElementById('routeCloseBtn');
         var routeChoiceBtns = document.querySelectorAll('.route-choice-btn');
-        var avoidTollBtn = document.getElementById('avoidTollBtn');
-        var orsMapKeyModalEl = document.getElementById('orsMapKeyModal');
-        var orsKeyInputEl = document.getElementById('orsKeyInput');
-        var orsKeySaveBtn = document.getElementById('orsKeySaveBtn');
-        var orsKeyClearBtn = document.getElementById('orsKeyClearBtn');
-        var orsKeyCloseBtn = document.getElementById('orsKeyCloseBtn');
         var viaBtn = document.getElementById('viaBtn');
         var clearBtn = document.getElementById('clearBtn');
         var searchCandidatesEl = document.getElementById('searchCandidates');
@@ -996,98 +890,6 @@
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
-        }
-
-        function loadOrsKey() {
-          try {
-            if (window.localStorage) {
-              var v = window.localStorage.getItem(ORS_KEY_STORAGE_KEY);
-              if (v && trimText(v)) {
-                memoryOrsKey = trimText(v);
-                return memoryOrsKey;
-              }
-            }
-          } catch (e) {}
-          return memoryOrsKey;
-        }
-
-        function saveOrsKey(key) {
-          var trimmed = trimText(key);
-          memoryOrsKey = trimmed;
-          try {
-            if (window.localStorage) {
-              if (trimmed) window.localStorage.setItem(ORS_KEY_STORAGE_KEY, trimmed);
-              else window.localStorage.removeItem(ORS_KEY_STORAGE_KEY);
-            }
-          } catch (e) {}
-        }
-
-        function loadAvoidTollPref() {
-          try {
-            if (window.localStorage) {
-              avoidTollEnabled = window.localStorage.getItem(ORS_TOLL_STORAGE_KEY) === '1';
-            }
-          } catch (e) {}
-        }
-
-        function saveAvoidTollPref(enabled) {
-          try {
-            if (window.localStorage) {
-              window.localStorage.setItem(ORS_TOLL_STORAGE_KEY, enabled ? '1' : '0');
-            }
-          } catch (e) {}
-        }
-
-        function getOrsCooldownRemainingSec() {
-          var rem = orsCooldownUntilMs - (new Date().getTime());
-          return rem > 0 ? Math.ceil(rem / 1000) : 0;
-        }
-
-        function setOrsMapModalOpen(open, prefillKey) {
-          if (!orsMapKeyModalEl) return;
-          orsMapKeyModalEl.className = open ? 'open' : '';
-          if (open && orsKeyInputEl) {
-            orsKeyInputEl.value = (typeof prefillKey === 'string') ? prefillKey : loadOrsKey();
-            try { orsKeyInputEl.focus(); } catch (e) {}
-          }
-        }
-
-        function syncOrsUi(forceOpen, reasonText) {
-          if (typeof reasonText === 'string') orsStatusOverride = reasonText;
-          var hasKey = !!loadOrsKey();
-          var cdSec = getOrsCooldownRemainingSec();
-
-          if (avoidTollBtn) {
-            avoidTollBtn.className = avoidTollEnabled ? 'route-choice-btn active' : 'route-choice-btn';
-            avoidTollBtn.setAttribute('aria-pressed', avoidTollEnabled ? 'true' : 'false');
-            avoidTollBtn.textContent = '下道優先';
-          }
-
-          if (orsStatusOverride) {
-            setStatus(orsStatusOverride);
-          } else if (avoidTollEnabled && cdSec > 0) {
-            setStatus('ORS休止 ' + cdSec + 's');
-          }
-
-          if (forceOpen) {
-            setOrsMapModalOpen(true, hasKey ? loadOrsKey() : '');
-          } else if (!avoidTollEnabled || hasKey) {
-            setOrsMapModalOpen(false);
-          }
-        }
-
-        function triggerAvoidTollRouteDisplay() {
-          closeRoutePopup();
-          closeSearchPopup();
-          hideSearchCandidates();
-          if (currentPos && destPos) {
-            navActive = true;
-            followMode = !rainEnabled;
-            mapMovedByUser = false;
-            fetchRouteChoices(true, !routeLatLngs.length);
-          } else {
-            setGuideText('目的地を設定すると下道優先ルートを表示します', false);
-          }
         }
 
         function loadCachedPosition() {
@@ -1288,10 +1090,8 @@
           for (var i = 0; i < routeChoiceBtns.length; i++) {
             var b = routeChoiceBtns[i];
             var m = b.getAttribute('data-mode');
-            if (!m) continue;
             b.className = 'route-choice-btn' + (m === selectedRouteMode ? ' active' : '');
           }
-          syncOrsUi(false);
         }
 
         function openRoutePopup() {
@@ -1504,18 +1304,14 @@
           return segs.join(';');
         }
 
-        function buildRouteCoordsArray(extraAutoVias) {
+        function buildRouteCoordsParam(extraAutoVias) {
           var pts = [currentPos];
           for (var i = 0; i < viaPoints.length; i++) pts.push(viaPoints[i]);
           if (extraAutoVias && extraAutoVias.length) {
             for (var k = 0; k < extraAutoVias.length; k++) pts.push(extraAutoVias[k]);
           }
           pts.push(destPos);
-          return pts;
-        }
-
-        function buildRouteCoordsParam(extraAutoVias) {
-          return buildCoordsParamFromPoints(buildRouteCoordsArray(extraAutoVias));
+          return buildCoordsParamFromPoints(pts);
         }
 
         function matchesRouteKeyword(tags) {
@@ -1641,7 +1437,7 @@
           var html =
             '<div class="car-marker-wrap">' +
               '<div class="car-arrow-rotator">' +
-                '<svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true">' +
+                '<svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">' +
                   '<polygon points="16,3 27,27 16,21 5,27" fill="' + fill + '" stroke="' + stroke + '" stroke-width="2.5" stroke-linejoin="round" />' +
                 '</svg>' +
               '</div>' +
@@ -1649,8 +1445,8 @@
           return L.divIcon({
             className: '',
             html: html,
-            iconSize: [28, 28],
-            iconAnchor: [14, 14]
+            iconSize: [32, 32],
+            iconAnchor: [16, 16]
           });
         }
 
@@ -1984,7 +1780,7 @@
           }
           var zoom = map ? map.getZoom() : 16;
           var displayCoords = simplifyRouteForZoom(activeRouteCoordsFull, zoom);
-          var color = activeRouteEngineLabel === 'ORS' ? '#00e5ff' : '#00e676';
+          var color = '#00e676';
           var weight = zoom >= 15 ? 6 : 4;
 
           if (!activeRouteLine) {
@@ -2142,218 +1938,6 @@
           xhr.onerror = function () { failOnce('通信エラー', true, 'onerror'); };
           xhr.ontimeout = function () { failOnce('タイムアウト', true, 'ontimeout'); };
           try { xhr.send(); } catch (e) { failOnce('送信エラー', true, 'send'); }
-        }
-
-        function xhrJsonPost(url, headers, bodyText, timeoutMs, onSuccess, onFail) {
-          var xhr = new XMLHttpRequest();
-          var done = false;
-          var timer = null;
-
-          function failOnce(status, reason) {
-            if (done) return;
-            done = true;
-            if (timer) { clearTimeout(timer); timer = null; }
-            onFail(status, reason);
-          }
-
-          try {
-            xhr.open('POST', url, true);
-          } catch (e) {
-            failOnce(0, 'open');
-            return;
-          }
-
-          if (headers) {
-            for (var k in headers) {
-              if (headers.hasOwnProperty(k)) {
-                try { xhr.setRequestHeader(k, headers[k]); } catch (e) {}
-              }
-            }
-          }
-          if ('timeout' in xhr) xhr.timeout = timeoutMs;
-          timer = setTimeout(function () {
-            try { xhr.abort(); } catch (e) {}
-            failOnce(408, 'timeout');
-          }, timeoutMs + 500);
-
-          xhr.onreadystatechange = function () {
-            if (done || xhr.readyState !== 4) return;
-            if (timer) { clearTimeout(timer); timer = null; }
-            var st = 0;
-            try { st = xhr.status; } catch (e) { st = 0; }
-            if (st >= 200 && st < 300) {
-              done = true;
-              try {
-                onSuccess(JSON.parse(xhr.responseText || '{}'));
-              } catch (e) {
-                failOnce(st, 'json');
-              }
-            } else {
-              failOnce(st, 'http_' + st);
-            }
-          };
-          xhr.onerror = function () { failOnce(0, 'onerror'); };
-          xhr.ontimeout = function () { failOnce(408, 'ontimeout'); };
-          try { xhr.send(bodyText); } catch (e) { failOnce(0, 'send'); }
-        }
-
-        function mapOrsStepToOsrmStep(step) {
-          var t = step && step.type;
-          var mod = 'straight';
-          var maneuverType = 'turn';
-          if (t === 0) { mod = 'left'; }
-          else if (t === 1) { mod = 'right'; }
-          else if (t === 2) { mod = 'sharp left'; }
-          else if (t === 3) { mod = 'sharp right'; }
-          else if (t === 4) { mod = 'slight left'; }
-          else if (t === 5) { mod = 'slight right'; }
-          else if (t === 6) { mod = 'straight'; }
-          else if (t === 10) { maneuverType = 'arrive'; }
-          else if (t === 11) { maneuverType = 'depart'; }
-          else if (t === 12 || t === 13) { mod = 'uturn'; }
-          return {
-            name: (step && step.name) ? step.name : '',
-            distance: (step && typeof step.distance === 'number') ? step.distance : 0,
-            duration: (step && typeof step.duration === 'number') ? step.duration : 0,
-            maneuver: {
-              type: maneuverType,
-              modifier: mod
-            }
-          };
-        }
-
-        function convertOrsGeojsonToRoute(data) {
-          var feat = data && data.features && data.features[0];
-          var geom = feat && feat.geometry;
-          var coords = geom && geom.coordinates;
-          var props = feat && feat.properties;
-          var summary = props && props.summary;
-          if (!Array.isArray(coords) || coords.length < 2 || !summary) return null;
-
-          var osrmSteps = [];
-          var segments = props.segments || [];
-          for (var i = 0; i < segments.length; i++) {
-            var steps = segments[i].steps || [];
-            for (var j = 0; j < steps.length; j++) {
-              var st = steps[j];
-              var wpIdx = (st.way_points && st.way_points.length) ? st.way_points[0] : 0;
-              var wp = coords[wpIdx] || coords[0];
-              var mapped = mapOrsStepToOsrmStep(st);
-              mapped.maneuver.location = [wp[0], wp[1]];
-              osrmSteps.push(mapped);
-            }
-          }
-
-          return {
-            distance: summary.distance || 0,
-            duration: summary.duration || 0,
-            geometry: { coordinates: coords },
-            legs: [{ steps: osrmSteps }]
-          };
-        }
-
-        function requestOrsRoute(coordsLatLng, onSuccess, onFail) {
-          var apiKey = loadOrsKey();
-          if (!apiKey) {
-            syncOrsUi(true, 'APIキーを入力してください');
-            onFail('ORS_KEY_MISSING', false);
-            return;
-          }
-
-          var coordsLonLat = [];
-          for (var i = 0; i < coordsLatLng.length; i++) {
-            coordsLonLat.push([coordsLatLng[i][1], coordsLatLng[i][0]]);
-          }
-
-          var bodyText = JSON.stringify({
-            coordinates: coordsLonLat,
-            instructions: true,
-            options: {
-              avoid_features: ['highways', 'tollways']
-            }
-          });
-          var headers = {
-            'Content-Type': 'application/json',
-            'Authorization': apiKey
-          };
-
-          function handleErrorStatus(status, reason) {
-            if (status === 401 || status === 403) {
-              syncOrsUi(true, '認証エラー(' + status + ')');
-              onFail('ORS_AUTH_' + status, false);
-              return;
-            }
-            if (status === 429) {
-              orsCooldownUntilMs = (new Date().getTime()) + ORS_COOLDOWN_429_MS;
-              syncOrsUi(false, 'ORS上限(429):10分休止');
-              onFail('ORS_429', true);
-              return;
-            }
-            onFail('ORS_' + (status || reason || 'ERR'), true);
-          }
-
-          if (typeof window.fetch === 'function') {
-            var controller = (typeof window.AbortController === 'function') ? new AbortController() : null;
-            var timer = setTimeout(function () {
-              if (controller) {
-                try { controller.abort(); } catch (e) {}
-              }
-            }, 12000);
-
-            window.fetch(SERVICE_CONFIG.orsDirectionsUrl, {
-              method: 'POST',
-              headers: headers,
-              body: bodyText,
-              signal: controller ? controller.signal : undefined
-            }).then(function (res) {
-              clearTimeout(timer);
-              if (res.status === 401 || res.status === 403 || res.status === 429 || !res.ok) {
-                handleErrorStatus(res.status, 'http');
-                return null;
-              }
-              return res.json();
-            }).then(function (data) {
-              if (!data) return;
-              var route = convertOrsGeojsonToRoute(data);
-              if (!route) {
-                onFail('ORS_PARSE_ERR', true);
-                return;
-              }
-              orsFailStreak = 0;
-              orsCooldownUntilMs = 0;
-              syncOrsUi(false, 'ORS(下道優先)');
-              onSuccess(route);
-            }).catch(function () {
-              clearTimeout(timer);
-              xhrJsonPost(SERVICE_CONFIG.orsDirectionsUrl, headers, bodyText, 12000, function (data) {
-                var route = convertOrsGeojsonToRoute(data);
-                if (!route) {
-                  onFail('ORS_PARSE_ERR', true);
-                  return;
-                }
-                orsFailStreak = 0;
-                orsCooldownUntilMs = 0;
-                syncOrsUi(false, 'ORS(下道優先)');
-                onSuccess(route);
-              }, function (st, reason) {
-                handleErrorStatus(st, reason);
-              });
-            });
-          } else {
-            xhrJsonPost(SERVICE_CONFIG.orsDirectionsUrl, headers, bodyText, 12000, function (data) {
-              var route = convertOrsGeojsonToRoute(data);
-              if (!route) {
-                onFail('ORS_PARSE_ERR', true);
-                return;
-              }
-              orsFailStreak = 0;
-              orsCooldownUntilMs = 0;
-              syncOrsUi(false, 'ORS(下道優先)');
-              onSuccess(route);
-            }, function (st, reason) {
-              handleErrorStatus(st, reason);
-            });
-          }
         }
 
         function reverseGeocodeAddress(lat, lng, onResolved) {
@@ -2896,11 +2480,11 @@
 
           var modeLabel = ROUTE_MODE_LABELS[effectiveMode] || '直進優先';
           var turns = Math.round(countRouteTurns(candidate));
-          routeConfirmedLabel = activeRouteEngineLabel + '/' + modeLabel + '/折' + turns;
+          routeConfirmedLabel = modeLabel + '/折' + turns;
           updateVirtualCorridorStatus();
           refreshHudStatus();
           setGuideText(
-            activeRouteEngineLabel + ' ' + modeLabel + 'ルート（総距離 ' + formatKm(candidate.distance || 0) + ' / 折 ' + turns + '回）',
+            modeLabel + 'ルート（総距離 ' + formatKm(candidate.distance || 0) + ' / 折 ' + turns + '回）',
             false
           );
 
@@ -2929,7 +2513,6 @@
             return;
           }
           isFetchingRoute = false;
-          activeRouteEngineLabel = 'OSRM';
           cachedRoutes = routes;
           buildRouteCandidatesFromCache(routes);
           lastRouteFailTime = 0;
@@ -2976,6 +2559,14 @@
           cachedRoutes = [];
           routeCandidates = { straight: null, distance: null, wide: null };
           lastRouteError = '';
+          setStatus((ROUTE_MODE_LABELS[selectedRouteMode] || '直進優先') + 'ルート検索中...');
+
+          var straightDist = calcDistance(currentPos[0], currentPos[1], destPos[0], destPos[1]);
+          var eligibleForRelay = (selectedRouteMode === 'distance') &&
+            (!isReroute) &&
+            (!viaPoints || !viaPoints.length) &&
+            (straightDist > VIRTUAL_STEP_METERS) &&
+            (straightDist <= VIRTUAL_MAX_DISTANCE_METERS);
 
           var normalCoords = buildRouteCoordsParam(null);
           var normalAlt = viaPoints.length > 0 ? 'false' : 'true';
@@ -2994,54 +2585,20 @@
             updateDistanceSummary();
           }
 
-          function runOsrmBranch() {
-            setStatus((ROUTE_MODE_LABELS[selectedRouteMode] || '直進優先') + 'ルート検索中...');
-            var straightDist = calcDistance(currentPos[0], currentPos[1], destPos[0], destPos[1]);
-            var eligibleForRelay = (selectedRouteMode === 'distance') &&
-              (!isReroute) &&
-              (!viaPoints || !viaPoints.length) &&
-              (straightDist > VIRTUAL_STEP_METERS) &&
-              (straightDist <= VIRTUAL_MAX_DISTANCE_METERS);
-
-            if (eligibleForRelay) {
-              resolveNationalRouteRelayPoints(currentPos, destPos, function (relays) {
-                if (!relays || !relays.length) {
-                  requestRouteWithFallback(normalCoords, normalAlt, prevFetchTime, isReroute, finishFail);
-                  return;
-                }
-                var relayCoords = buildRouteCoordsParam(relays);
-                requestRouteWithFallback(relayCoords, 'false', prevFetchTime, isReroute, function () {
-                  setStatus('国道中継不可 -> 通常探索中');
-                  requestRouteWithFallback(normalCoords, normalAlt, prevFetchTime, isReroute, finishFail);
-                });
-              });
-            } else {
-              requestRouteWithFallback(normalCoords, normalAlt, prevFetchTime, isReroute, finishFail);
-            }
-          }
-
-          if (avoidTollEnabled && getOrsCooldownRemainingSec() === 0) {
-            setStatus('ORS下道優先で検索中...');
-            requestOrsRoute(buildRouteCoordsArray(null), function (orsRoute) {
-              isFetchingRoute = false;
-              activeRouteEngineLabel = 'ORS';
-              cachedRoutes = [orsRoute];
-              routeCandidates = { straight: orsRoute, distance: orsRoute, wide: orsRoute };
-              lastRouteFailTime = 0;
-              applySelectedRoute(selectedRouteMode, !isReroute);
-            }, function (errCode, countAsFail) {
-              if (countAsFail && errCode !== 'ORS_429') {
-                orsFailStreak += 1;
-                if (orsFailStreak >= 2) {
-                  orsCooldownUntilMs = (new Date().getTime()) + ORS_COOLDOWN_FAIL_MS;
-                  syncOrsUi(false, 'ORS連続失敗:3分休止');
-                }
+          if (eligibleForRelay) {
+            resolveNationalRouteRelayPoints(currentPos, destPos, function (relays) {
+              if (!relays || !relays.length) {
+                requestRouteWithFallback(normalCoords, normalAlt, prevFetchTime, isReroute, finishFail);
+                return;
               }
-              setStatus(errCode + ' -> OSRM代替');
-              runOsrmBranch();
+              var relayCoords = buildRouteCoordsParam(relays);
+              requestRouteWithFallback(relayCoords, 'false', prevFetchTime, isReroute, function () {
+                setStatus('国道中継不可 -> 通常探索中');
+                requestRouteWithFallback(normalCoords, normalAlt, prevFetchTime, isReroute, finishFail);
+              });
             });
           } else {
-            runOsrmBranch();
+            requestRouteWithFallback(normalCoords, normalAlt, prevFetchTime, isReroute, finishFail);
           }
         }
 
@@ -3084,7 +2641,7 @@
             if (!rainEnabled) {
               map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
             }
-            if (!avoidTollEnabled && (routeCandidates[mode] || cachedRoutes.length)) {
+            if (routeCandidates[mode] || cachedRoutes.length) {
               applySelectedRoute(mode, announce);
             } else {
               fetchRouteChoices(true, false);
@@ -3454,7 +3011,6 @@
           lastFixTimeMs = 0;
           closeSearchPopup();
           closeRoutePopup();
-          setOrsMapModalOpen(false);
           hideSearchCandidates();
           clearSearchPreviewMarker();
           navActive = false;
@@ -3465,7 +3021,6 @@
           rainSuspendedByNavZoom = false;
           routeConfirmedLabel = '';
           virtualCorridorStatus = '';
-          activeRouteEngineLabel = 'OSRM';
           pendingTapPos = null;
           viaPoints = [];
           autoViaPoints = [];
@@ -3498,66 +3053,7 @@
         }
 
         loadSearchHistory();
-        loadAvoidTollPref();
-        loadOrsKey();
         updateRouteButtonState();
-
-        avoidTollBtn.addEventListener('click', function () {
-          unlockAudio();
-          var key = loadOrsKey();
-
-          if (!key) {
-            avoidTollEnabled = true;
-            saveAvoidTollPref(true);
-            orsStatusOverride = 'APIキー未登録';
-            syncOrsUi(true);
-            closeRoutePopup();
-            return;
-          }
-
-          avoidTollEnabled = !avoidTollEnabled;
-          orsStatusOverride = '';
-          saveAvoidTollPref(avoidTollEnabled);
-          syncOrsUi(false);
-
-          if (avoidTollEnabled) {
-            triggerAvoidTollRouteDisplay();
-          } else {
-            activeRouteEngineLabel = 'OSRM';
-            closeRoutePopup();
-            if (currentPos && destPos) {
-              fetchRouteChoices(true, true);
-            }
-          }
-        });
-
-        orsKeySaveBtn.addEventListener('click', function () {
-          var trimmed = trimText(orsKeyInputEl ? orsKeyInputEl.value : '');
-          if (!trimmed) {
-            setStatus('APIキーを入力してください');
-            return;
-          }
-          saveOrsKey(trimmed);
-          avoidTollEnabled = true;
-          saveAvoidTollPref(true);
-          orsCooldownUntilMs = 0;
-          orsFailStreak = 0;
-          orsStatusOverride = '';
-          syncOrsUi(false);
-          triggerAvoidTollRouteDisplay();
-        });
-
-        orsKeyClearBtn.addEventListener('click', function () {
-          saveOrsKey('');
-          if (orsKeyInputEl) orsKeyInputEl.value = '';
-          orsCooldownUntilMs = 0;
-          orsFailStreak = 0;
-          syncOrsUi(true, 'キーを削除しました');
-        });
-
-        orsKeyCloseBtn.addEventListener('click', function () {
-          setOrsMapModalOpen(false);
-        });
 
         routeBtn.addEventListener('click', function () {
           unlockAudio();
@@ -3570,8 +3066,6 @@
         routeCloseBtn.addEventListener('click', closeRoutePopup);
 
         for (var i = 0; i < routeChoiceBtns.length; i++) {
-          var modeAttr = routeChoiceBtns[i].getAttribute('data-mode');
-          if (!modeAttr) continue;
           routeChoiceBtns[i].addEventListener('click', function () {
             var mode = this.getAttribute('data-mode') || 'straight';
             unlockAudio();
@@ -3748,3 +3242,4 @@
   </script>
 </body>
 </html>
+```[cite: 1]
