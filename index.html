@@ -653,7 +653,7 @@
         var DEAD_RECKON_TICK_MS = 1000;
 
         var WEATHER_INTERVAL_MS = 1800000;
-        var RAIN_MAX_NATIVE_ZOOM = 12;
+        var RAIN_RADAR_ZOOM = 7;
 
         var ROUTE_MODE_LABELS = {
           straight: '直進優先',
@@ -793,8 +793,10 @@
         var rainEnabled = false;
         var rainTimer = null;
         var savedZoomBeforeRain = null;
+        var savedFollowModeBeforeRain = null;
         var rainAutoZooming = false;
         var rainSuspendedByNavZoom = false;
+        var prevZoomForRain = map.getZoom();
 
         var searchPopup = document.getElementById('searchPopup');
         var searchRow = document.getElementById('searchRow');
@@ -1450,7 +1452,7 @@
             updateCarMarker(currentPos, currentHeadingDeg, true);
             updateBearingLine();
             scheduleCenterDashUpdate();
-            if (followMode && !mapMovedByUser && !autoZoomActive) {
+            if (followMode && !mapMovedByUser && !autoZoomActive && !rainEnabled) {
               map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
             }
             gpsAccuracyText = 'キャッシュ位置' + (labelSuffix ? '（' + labelSuffix + '）' : '');
@@ -1564,7 +1566,7 @@
           updateCarMarker(currentPos, currentHeadingDeg, false);
           updateBearingLine();
           scheduleCenterDashUpdate();
-          if (followMode && !mapMovedByUser && !autoZoomActive) {
+          if (followMode && !mapMovedByUser && !autoZoomActive && !rainEnabled) {
             map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
           }
 
@@ -1690,12 +1692,12 @@
           autoZoomActive = false;
           var restoreZoom = (typeof savedZoomBeforeTurn === 'number') ? savedZoomBeforeTurn : 16;
           savedZoomBeforeTurn = null;
-          if (currentPos && followMode && !mapMovedByUser) {
+          if (currentPos && followMode && !mapMovedByUser && !rainEnabled) {
             map.setView(currentPos, restoreZoom, { animate: false });
           }
           if (rainSuspendedByNavZoom) {
             rainSuspendedByNavZoom = false;
-            enableRainRadar(false, '案内拡大終了・雨雲再開');
+            enableRainRadar(true, '案内拡大終了・雨雲再開');
           }
         }
 
@@ -1893,6 +1895,15 @@
           weatherHudEl.setAttribute('aria-pressed', rainEnabled ? 'true' : 'false');
         }
 
+        function setMapZoomForRain(targetZoom) {
+          rainAutoZooming = true;
+          try {
+            map.setView(map.getCenter(), targetZoom, { animate: false });
+          } catch (e) {}
+          prevZoomForRain = map.getZoom();
+          rainAutoZooming = false;
+        }
+
         function setRainRadarOff(restoreZoom, statusMsg) {
           rainEnabled = false;
           updateWeatherHudState();
@@ -1907,12 +1918,14 @@
           if (restoreZoom && typeof savedZoomBeforeRain === 'number') {
             var z = savedZoomBeforeRain;
             savedZoomBeforeRain = null;
-            rainAutoZooming = true;
-            try { map.setView(map.getCenter(), z, { animate: false }); } catch (e) {}
-            prevZoomForRain = map.getZoom();
-            rainAutoZooming = false;
+            if (typeof savedFollowModeBeforeRain === 'boolean') {
+              followMode = savedFollowModeBeforeRain;
+              savedFollowModeBeforeRain = null;
+            }
+            setMapZoomForRain(z);
           } else {
             savedZoomBeforeRain = null;
+            savedFollowModeBeforeRain = null;
           }
           if (statusMsg) setStatus(statusMsg);
         }
@@ -1941,7 +1954,7 @@
                 opacity: 0.55,
                 zIndex: 400,
                 maxZoom: 18,
-                maxNativeZoom: RAIN_MAX_NATIVE_ZOOM,
+                maxNativeZoom: RAIN_RADAR_ZOOM,
                 updateWhenIdle: true,
                 keepBuffer: 1
               });
@@ -1950,34 +1963,26 @@
               });
               rainLayer.addTo(map);
             } else {
-              rainLayer.options.maxNativeZoom = RAIN_MAX_NATIVE_ZOOM;
+              rainLayer.options.maxNativeZoom = RAIN_RADAR_ZOOM;
               rainLayer.setUrl(url);
             }
-            setStatus('雨雲レーダーON');
+            setStatus('雨雲レーダーON (Z' + RAIN_RADAR_ZOOM + ')');
           }, function () {
             setStatus('雨雲取得不可');
           }, 0);
         }
 
         function enableRainRadar(saveZoom, statusMsg) {
-          rainEnabled = true;
-          updateWeatherHudState();
           var curZoom = map.getZoom();
           if (saveZoom) {
-            if (curZoom > RAIN_MAX_NATIVE_ZOOM) {
-              savedZoomBeforeRain = curZoom;
-              rainAutoZooming = true;
-              map.setView(map.getCenter(), RAIN_MAX_NATIVE_ZOOM, { animate: false });
-              prevZoomForRain = map.getZoom();
-              rainAutoZooming = false;
-            } else {
-              savedZoomBeforeRain = null;
-            }
-          } else if (curZoom > RAIN_MAX_NATIVE_ZOOM) {
-            rainAutoZooming = true;
-            map.setView(map.getCenter(), RAIN_MAX_NATIVE_ZOOM, { animate: false });
-            prevZoomForRain = map.getZoom();
-            rainAutoZooming = false;
+            savedZoomBeforeRain = curZoom;
+            savedFollowModeBeforeRain = followMode;
+          }
+          followMode = false;
+          rainEnabled = true;
+          updateWeatherHudState();
+          if (curZoom !== RAIN_RADAR_ZOOM) {
+            setMapZoomForRain(RAIN_RADAR_ZOOM);
           }
           setStatus(statusMsg || '雨雲取得中...');
           refreshRainRadar();
@@ -2379,7 +2384,9 @@
           scheduleCenterDashUpdate();
 
           if (currentPos) {
-            map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
+            if (!rainEnabled) {
+              map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
+            }
             if (routeCandidates[mode] || cachedRoutes.length) {
               applySelectedRoute(mode, announce);
             } else {
@@ -2409,7 +2416,9 @@
           routeConfirmedLabel = '';
           virtualCorridorStatus = '';
           if (currentPos) {
-            map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
+            if (!rainEnabled) {
+              map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
+            }
           } else {
             ensureTracking(false);
           }
@@ -2651,7 +2660,7 @@
           updateBearingLine();
           scheduleCenterDashUpdate();
 
-          if (followMode && !mapMovedByUser && !autoZoomActive) {
+          if (followMode && !mapMovedByUser && !autoZoomActive && !rainEnabled) {
             map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
           }
           var hText = (typeof c.heading === 'number' && !isNaN(c.heading)) ? ' ' + bearingToText(c.heading) : '';
@@ -2664,7 +2673,7 @@
           updateWeatherIfNeeded(false);
 
           if (destPos && (pendingRouteAfterGps || (!hadRealPos && navActive && !routeLatLngs.length))) {
-            followMode = true;
+            followMode = !rainEnabled;
             mapMovedByUser = false;
             scheduleCenterDashUpdate();
             fetchRouteChoices(true, false);
@@ -2810,6 +2819,10 @@
           closeSearchPopup();
           closeRoutePopup();
           hideSearchCandidates();
+          if (rainEnabled) {
+            rainSuspendedByNavZoom = false;
+            setRainRadarOff(false, '現在地追従のため雨雲OFF');
+          }
           followMode = true;
           mapMovedByUser = false;
           autoZoomActive = false;
@@ -2850,12 +2863,13 @@
         });
         clearBtn.addEventListener('click', clearDestination);
 
-        var prevZoomForRain = map.getZoom();
         var zoomInEl = document.querySelector ? document.querySelector('.leaflet-control-zoom-in') : null;
         if (zoomInEl) {
           zoomInEl.addEventListener('click', function () {
             if (rainEnabled) {
               rainSuspendedByNavZoom = false;
+              savedZoomBeforeRain = null;
+              savedFollowModeBeforeRain = null;
               setRainRadarOff(false, '拡大のため雨雲OFF');
             }
           });
@@ -2865,6 +2879,8 @@
           var nowZoom = map.getZoom();
           if (!rainAutoZooming && rainEnabled && nowZoom > prevZoomForRain) {
             rainSuspendedByNavZoom = false;
+            savedZoomBeforeRain = null;
+            savedFollowModeBeforeRain = null;
             setRainRadarOff(false, '拡大のため雨雲OFF');
           }
           prevZoomForRain = nowZoom;
