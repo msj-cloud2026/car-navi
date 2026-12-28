@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="theme-color" content="#1b2631">
-  <title>軽量車載ナビ（候補選択・経由対応・検索履歴・レガシー互換版・診断ログ・仮想ライン・国道中継）</title>
+  <title>軽量車載ナビ（候補選択・経由対応・検索履歴・レガシー互換版・診断ログ・仮想ライン・国道中継・重複除外）</title>
   <link id="leafletCss" rel="stylesheet" href="">
   <style>
     html, body {
@@ -654,6 +654,8 @@
 
         var ROUTE_KEYWORD_RADIUS_M = 1000;
         var ROUTE_KEYWORD_MAX_RELAYS = 3;
+        var ROUTE_RELAY_DETOUR_FACTOR = 1.35;
+        var ROUTE_OVERLAP_MAX_RATIO = 0.12;
 
         var TURN_APPROACH_LOW_METERS = 250;
         var TURN_APPROACH_HIGH_METERS = 500;
@@ -1360,6 +1362,7 @@
           xhrJsonGet(url, 10000, function (data) {
             var els = (data && data.elements) ? data.elements : [];
             var relays = [];
+            var directDist = calcDistance(origin[0], origin[1], dest[0], dest[1]);
 
             for (var i = 0; i < vPts.length; i++) {
               var pt = vPts[i];
@@ -1380,6 +1383,10 @@
               }
 
               if (bestCoord) {
+                var viaDist = calcDistance(origin[0], origin[1], bestCoord[0], bestCoord[1]) +
+                              calcDistance(bestCoord[0], bestCoord[1], dest[0], dest[1]);
+                if (viaDist > directDist * ROUTE_RELAY_DETOUR_FACTOR) continue;
+
                 var dup = false;
                 for (var r = 0; r < relays.length; r++) {
                   if (calcDistance(relays[r][0], relays[r][1], bestCoord[0], bestCoord[1]) < 400) {
@@ -2264,6 +2271,52 @@
           return turns;
         }
 
+        function hasRouteUturn(route) {
+          var legs = (route && route.legs) || [];
+          for (var i = 0; i < legs.length; i++) {
+            var steps = legs[i].steps || [];
+            for (var j = 0; j < steps.length; j++) {
+              var m = (steps[j] && steps[j].maneuver) || {};
+              if (m.type === 'uturn' || m.modifier === 'uturn') return true;
+            }
+          }
+          return false;
+        }
+
+        function calcRouteOverlapRatio(route) {
+          var coords = (route && route.geometry && route.geometry.coordinates) || [];
+          if (coords.length < 4) return 0;
+
+          var seen = {};
+          var totalSegs = 0;
+          var dupSegs = 0;
+          var prevKey = '';
+
+          for (var i = 0; i < coords.length; i += 2) {
+            var latKey = Math.round(coords[i][1] * 500);
+            var lngKey = Math.round(coords[i][0] * 500);
+            var key = latKey + ':' + lngKey;
+            if (key === prevKey) continue;
+            prevKey = key;
+            totalSegs += 1;
+            if (seen[key]) dupSegs += 1;
+            else seen[key] = true;
+          }
+          return totalSegs > 0 ? (dupSegs / totalSegs) : 0;
+        }
+
+        function filterNonBacktrackingRoutes(routes) {
+          if (!routes || !routes.length) return [];
+          var clean = [];
+          for (var i = 0; i < routes.length; i++) {
+            var r = routes[i];
+            if (hasRouteUturn(r)) continue;
+            if (calcRouteOverlapRatio(r) > ROUTE_OVERLAP_MAX_RATIO) continue;
+            clean.push(r);
+          }
+          return clean.length ? clean : routes;
+        }
+
         function pickStraightestRoute(routes) {
           if (!routes || !routes.length) return null;
           var best = routes[0];
@@ -2395,9 +2448,10 @@
         }
 
         function buildRouteCandidatesFromCache(routes) {
-          routeCandidates.straight = pickStraightestRoute(routes) || routes[0] || null;
-          routeCandidates.distance = pickShortestRouteWithinCorridor(routes, currentPos, destPos) || routes[0] || null;
-          routeCandidates.wide = pickWidestRoute(routes) || routes[0] || null;
+          var pool = filterNonBacktrackingRoutes(routes);
+          routeCandidates.straight = pickStraightestRoute(pool) || pool[0] || null;
+          routeCandidates.distance = pickShortestRouteWithinCorridor(pool, currentPos, destPos) || pool[0] || null;
+          routeCandidates.wide = pickWidestRoute(pool) || pool[0] || null;
         }
 
         function applySelectedRoute(mode, announce) {
