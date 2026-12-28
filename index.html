@@ -2851,12 +2851,13 @@
         }
 
         locBtn.addEventListener('click', function () {
+          var wasRainOn = rainEnabled;
           closeSearchPopup();
           closeRoutePopup();
           hideSearchCandidates();
-          if (rainEnabled) {
+          if (wasRainOn) {
             rainSuspendedByNavZoom = false;
-            setRainRadarOff(false, '現在地追従のため雨雲OFF');
+            setRainRadarOff(true, '現在地追従のため雨雲OFF');
           }
           followMode = true;
           mapMovedByUser = false;
@@ -2865,7 +2866,11 @@
           scheduleCenterDashUpdate();
           ensureTracking(watchId === null);
           if (currentPos) {
-            map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
+            if (!wasRainOn) {
+              map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
+            } else {
+              map.setView(currentPos, map.getZoom(), { animate: false });
+            }
           }
         });
         searchBtn.addEventListener('click', function () {
