@@ -341,7 +341,8 @@
       right: 10px;
       bottom: 10px;
       z-index: 900;
-      pointer-events: none;
+      pointer-events: auto;
+      cursor: pointer;
       background: rgba(15, 23, 30, 0.88);
       border: 1px solid #455a64;
       border-radius: 8px;
@@ -353,6 +354,11 @@
       -webkit-align-items: center;
       align-items: center;
       line-height: 1.2;
+      -webkit-tap-highlight-color: rgba(79, 195, 247, 0.3);
+    }
+    #weatherHud.rain-on {
+      border-color: #4fc3f7;
+      box-shadow: 0 0 0 1px #4fc3f7, 0 2px 8px rgba(0, 0, 0, 0.55);
     }
     #weatherIcon {
       font-size: 20px;
@@ -497,7 +503,7 @@
       <div id="distSummary">直線 -- km / 残 -- km</div>
       <div id="status">待機中</div>
     </div>
-    <div id="weatherHud" aria-label="現在地の天気">
+    <div id="weatherHud" aria-label="現在地の天気（タップで雨雲レーダー切替）" aria-pressed="false">
       <span id="weatherIcon">・</span>
       <span id="weatherText">--℃</span>
     </div>
@@ -565,7 +571,8 @@
         reverseGeocodeUrl: 'https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress?lat={lat}&lon={lng}',
         routeUrlTemplate: 'https://router.project-osrm.org/route/v1/driving/{coords}?overview=full&geometries=geojson&steps=true&alternatives={alternatives}',
         routeFallbackUrlTemplate: 'https://router.project-osrm.org/route/v1/driving/{coords}?overview=simplified&geometries=geojson&steps=true&alternatives=false',
-        weatherUrlTemplate: 'https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lng}&current=temperature_2m,weather_code&timezone=Asia%2FTokyo'
+        weatherUrlTemplate: 'https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lng}&current=temperature_2m,weather_code&timezone=Asia%2FTokyo',
+        rainViewerApiUrl: 'https://api.rainviewer.com/public/weather-maps.json'
       };
 
       var LEAFLET_CANDIDATES = SERVICE_CONFIG.leafletCandidates;
@@ -801,6 +808,7 @@
         var centerDistEl = document.getElementById('centerDist');
         var distSummaryEl = document.getElementById('distSummary');
         var statusEl = document.getElementById('status');
+        var weatherHudEl = document.getElementById('weatherHud');
         var weatherIconEl = document.getElementById('weatherIcon');
         var weatherTextEl = document.getElementById('weatherText');
         var locBtn = document.getElementById('locBtn');
@@ -1583,7 +1591,7 @@
         }
 
         function calcDistanceToRoute(lat, lng) {
-          if (!routeLatLngs || routeLatLngs.length < 2) return 0;
+          if (!routeLatLngs || !routeLatLngs.length) return 0;
           var minDist = 9999999;
           for (var i = 0; i < routeLatLngs.length - 1; i++) {
             var d = pointToSegmentDistance(lat, lng, routeLatLngs[i][0], routeLatLngs[i][1], routeLatLngs[i + 1][0], routeLatLngs[i + 1][1]);
@@ -1863,6 +1871,81 @@
         }
 
         updateWeatherIfNeeded(true);
+
+        var rainLayer = null;
+        var rainEnabled = false;
+        var rainTimer = null;
+
+        function updateWeatherHudState() {
+          if (!weatherHudEl) return;
+          weatherHudEl.className = rainEnabled ? 'rain-on' : '';
+          weatherHudEl.setAttribute('aria-pressed', rainEnabled ? 'true' : 'false');
+        }
+
+        function refreshRainRadar() {
+          if (!rainEnabled) {
+            if (rainLayer) {
+              map.removeLayer(rainLayer);
+              rainLayer = null;
+            }
+            return;
+          }
+          xhrJsonGet(SERVICE_CONFIG.rainViewerApiUrl, 8000, function (data) {
+            var past = data && data.radar && data.radar.past;
+            if (!past || !past.length) {
+              setStatus('雨雲データなし');
+              return;
+            }
+            var latest = past[past.length - 1];
+            var host = data.host || 'https://tilecache.rainviewer.com';
+            var url = host + latest.path + '/256/{z}/{x}/{y}/2/1_1.png';
+
+            if (!rainLayer) {
+              rainLayer = L.tileLayer(url, {
+                opacity: 0.55,
+                zIndex: 400,
+                maxZoom: 18,
+                updateWhenIdle: true,
+                keepBuffer: 1
+              }).addTo(map);
+            } else {
+              rainLayer.setUrl(url);
+            }
+            setStatus('雨雲レーダーON');
+          }, function () {
+            setStatus('雨雲取得不可');
+          }, 0);
+        }
+
+        function toggleRainRadar() {
+          rainEnabled = !rainEnabled;
+          updateWeatherHudState();
+          if (rainEnabled) {
+            setStatus('雨雲取得中...');
+            refreshRainRadar();
+            if (!rainTimer) {
+              rainTimer = setInterval(refreshRainRadar, 300000);
+            }
+          } else {
+            if (rainTimer) {
+              clearInterval(rainTimer);
+              rainTimer = null;
+            }
+            if (rainLayer) {
+              map.removeLayer(rainLayer);
+              rainLayer = null;
+            }
+            setStatus('雨雲レーダーOFF');
+          }
+        }
+
+        if (weatherHudEl) {
+          weatherHudEl.addEventListener('click', function (e) {
+            if (e && e.stopPropagation) e.stopPropagation();
+            unlockAudio();
+            toggleRainRadar();
+          });
+        }
 
         function getTurnArrow(step) {
           var m = (step && step.maneuver) || {};
