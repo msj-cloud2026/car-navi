@@ -87,6 +87,9 @@
       left: 8px;
       right: 8px;
       bottom: 76px;
+      max-height: calc(100% - 152px);
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
       z-index: 1150;
       background: rgba(15, 23, 30, 0.97);
       border: 2px solid #4fc3f7;
@@ -100,25 +103,26 @@
       color: #cfd8dc;
       margin-bottom: 6px;
     }
-    #routeChoiceRow, #routeSubRow {
+    #routeChoiceRow {
       display: -webkit-flex;
       display: flex;
+      -webkit-flex-wrap: wrap;
+      flex-wrap: wrap;
       -webkit-align-items: center;
       align-items: center;
       min-width: 0;
     }
-    #routeSubRow {
-      margin-top: 6px;
-    }
     .route-choice-btn {
       -webkit-flex: 1 1 0%;
       flex: 1 1 0%;
+      min-width: 68px;
       height: 44px;
-      margin-left: 5px;
+      margin-left: 4px;
+      margin-bottom: 4px;
       padding: 0 2px;
       background: #263238;
       border: 1px solid #607d8b;
-      font-size: 12px;
+      font-size: 11px;
     }
     .route-choice-btn:first-child { margin-left: 0; }
     .route-choice-btn.active {
@@ -127,79 +131,14 @@
       color: #ffffff;
       box-shadow: inset 0 0 0 1px #80d8ff;
     }
-    #avoidTollBtn {
-      -webkit-flex: 1 1 auto;
-      flex: 1 1 auto;
-      height: 38px;
-      margin-left: 0;
-      background: #263238;
-      border: 1px solid #607d8b;
-      font-size: 12px;
-    }
     #avoidTollBtn.active {
       background: #00695c;
       border-color: #80cbc4;
       color: #ffffff;
+      box-shadow: inset 0 0 0 1px #80cbc4;
     }
-    #orsKeyToggleBtn {
-      -webkit-flex: 0 0 auto;
-      flex: 0 0 auto;
-      min-width: 92px;
-      height: 38px;
-      margin-left: 5px;
-      background: #37474f;
-      border: 1px solid #78909c;
-      font-size: 12px;
-    }
-    #orsKeyStatus {
-      margin-left: 6px;
-      font-size: 11px;
-      color: #cfd8dc;
-      white-space: nowrap;
-    }
-    #orsKeyPanel {
-      display: none;
-      margin-top: 6px;
-      padding: 6px;
-      border: 1px solid #546e7a;
-      border-radius: 6px;
-      background: #0b1116;
-    }
-    #orsKeyPanel.open {
-      display: block;
-    }
-    #orsKeyRow {
-      display: -webkit-flex;
-      display: flex;
-      -webkit-align-items: center;
-      align-items: center;
-    }
-    #orsKeyInput {
-      -webkit-flex: 1 1 auto;
-      flex: 1 1 auto;
-      min-width: 0;
-      height: 36px;
-      padding: 0 8px;
-      border: 1px solid #546e7a;
-      border-radius: 6px;
-      background: #131d26;
-      color: #fff;
-      font-size: 13px;
-      box-sizing: border-box;
-    }
-    .ors-mini-btn {
-      -webkit-flex: 0 0 auto;
-      flex: 0 0 auto;
-      height: 36px;
-      margin-left: 5px;
-      padding: 0 8px;
-      font-size: 11px;
-      background: #37474f;
-    }
-    #orsKeySaveBtn { background: #00796b; }
-    #orsKeyClearBtn { background: #b71c1c; }
     #routeCloseRow {
-      margin-top: 6px;
+      margin-top: 4px;
     }
     #routeCloseBtn {
       width: 100%;
@@ -207,6 +146,56 @@
       margin-left: 0;
       background: #455a64;
     }
+    #orsMapKeyModal {
+      display: none;
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      top: 14px;
+      z-index: 1200;
+      padding: 10px;
+      border-radius: 8px;
+      border: 2px solid #4fc3f7;
+      background: rgba(15, 23, 30, 0.96);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.75);
+      box-sizing: border-box;
+    }
+    #orsMapKeyModal.open {
+      display: block;
+    }
+    .ors-modal-title {
+      font-size: 12px;
+      font-weight: bold;
+      color: #ffeb3b;
+      margin-bottom: 6px;
+    }
+    #orsKeyInput {
+      width: 100%;
+      height: 38px;
+      padding: 0 10px;
+      border: 1px solid #546e7a;
+      border-radius: 6px;
+      background: #0b1116;
+      color: #fff;
+      font-size: 13px;
+      box-sizing: border-box;
+    }
+    .ors-modal-actions {
+      display: -webkit-flex;
+      display: flex;
+      margin-top: 8px;
+      gap: 6px;
+    }
+    .ors-modal-actions button {
+      -webkit-flex: 1 1 0%;
+      flex: 1 1 0%;
+      height: 36px;
+      margin-left: 0;
+      font-size: 12px;
+    }
+    .ors-save { background: #00796b; }
+    .ors-clear { background: #b71c1c; }
+    .ors-close { background: #455a64; }
     #searchRow {
       display: -webkit-flex;
       display: flex;
@@ -540,7 +529,7 @@
       #topBar { right: 84px; }
       #map { bottom: 0; right: 84px; }
       #searchCandidates { right: 92px; }
-      #searchPopup, #routePopup { bottom: 10px; right: 94px; }
+      #searchPopup, #routePopup { bottom: 10px; right: 94px; max-height: calc(100% - 86px); }
       #panel {
         top: 0; right: 0; bottom: 0; left: auto;
         width: 84px; height: auto;
@@ -575,6 +564,21 @@
   <div id="searchCandidates" role="listbox" aria-label="検索結果候補"></div>
 
   <div id="map">
+    <div id="orsMapKeyModal" role="dialog" aria-label="OpenRouteService APIキー入力">
+      <div class="ors-modal-title">下道優先には API キーが必要です</div>
+      <input
+        id="orsKeyInput"
+        type="password"
+        placeholder="OpenRouteService APIキーを入力"
+        autocomplete="off"
+        spellcheck="false"
+      >
+      <div class="ors-modal-actions">
+        <button id="orsKeySaveBtn" class="ors-save" type="button">保存して表示</button>
+        <button id="orsKeyClearBtn" class="ors-clear" type="button">削除</button>
+        <button id="orsKeyCloseBtn" class="ors-close" type="button">閉じる</button>
+      </div>
+    </div>
     <div id="mapHud">
       <div id="centerDist">中心 -- m</div>
       <div id="distSummary">直線 -- km / 残 -- km</div>
@@ -606,19 +610,7 @@
       <button id="routeStraightBtn" class="route-choice-btn active" type="button" data-mode="straight">直進優先</button>
       <button id="routeDistanceBtn" class="route-choice-btn" type="button" data-mode="distance">距離優先</button>
       <button id="routeWideBtn" class="route-choice-btn" type="button" data-mode="wide">広路優先</button>
-    </div>
-    <div id="routeSubRow">
-      <button id="avoidTollBtn" type="button" aria-pressed="false">下道優先: OFF</button>
-      <button id="orsKeyToggleBtn" type="button" style="display:none;">APIキー設定</button>
-      <span id="orsKeyStatus" style="display:none;">キー未設定</span>
-    </div>
-    <div id="orsKeyPanel" role="region" aria-label="OpenRouteService APIキー設定">
-      <div id="orsKeyRow">
-        <input id="orsKeyInput" type="password" placeholder="OpenRouteService APIキーを入力" autocomplete="off" spellcheck="false">
-        <button id="orsKeySaveBtn" class="ors-mini-btn" type="button">保存して閉じる</button>
-        <button id="orsKeyClearBtn" class="ors-mini-btn" type="button">削除</button>
-        <button id="orsKeyCloseBtn" class="ors-mini-btn" type="button">閉じる</button>
-      </div>
+      <button id="avoidTollBtn" class="route-choice-btn" type="button" aria-pressed="false">下道優先</button>
     </div>
     <div id="routeCloseRow">
       <button id="routeCloseBtn" type="button">閉じる</button>
@@ -928,9 +920,7 @@
         var routeCloseBtn = document.getElementById('routeCloseBtn');
         var routeChoiceBtns = document.querySelectorAll('.route-choice-btn');
         var avoidTollBtn = document.getElementById('avoidTollBtn');
-        var orsKeyToggleBtn = document.getElementById('orsKeyToggleBtn');
-        var orsKeyStatusEl = document.getElementById('orsKeyStatus');
-        var orsKeyPanelEl = document.getElementById('orsKeyPanel');
+        var orsMapKeyModalEl = document.getElementById('orsMapKeyModal');
         var orsKeyInputEl = document.getElementById('orsKeyInput');
         var orsKeySaveBtn = document.getElementById('orsKeySaveBtn');
         var orsKeyClearBtn = document.getElementById('orsKeyClearBtn');
@@ -1040,41 +1030,50 @@
           return rem > 0 ? Math.ceil(rem / 1000) : 0;
         }
 
+        function setOrsMapModalOpen(open, prefillKey) {
+          if (!orsMapKeyModalEl) return;
+          orsMapKeyModalEl.className = open ? 'open' : '';
+          if (open && orsKeyInputEl) {
+            orsKeyInputEl.value = (typeof prefillKey === 'string') ? prefillKey : loadOrsKey();
+            try { orsKeyInputEl.focus(); } catch (e) {}
+          }
+        }
+
         function syncOrsUi(forceOpen, reasonText) {
           if (typeof reasonText === 'string') orsStatusOverride = reasonText;
           var hasKey = !!loadOrsKey();
           var cdSec = getOrsCooldownRemainingSec();
 
           if (avoidTollBtn) {
-            avoidTollBtn.className = avoidTollEnabled ? 'active' : '';
+            avoidTollBtn.className = avoidTollEnabled ? 'route-choice-btn active' : 'route-choice-btn';
             avoidTollBtn.setAttribute('aria-pressed', avoidTollEnabled ? 'true' : 'false');
-            avoidTollBtn.textContent = avoidTollEnabled ? '下道優先: ON' : '下道優先: OFF';
+            avoidTollBtn.textContent = '下道優先';
           }
-          if (orsKeyToggleBtn) {
-            orsKeyToggleBtn.style.display = avoidTollEnabled ? 'inline-block' : 'none';
+
+          if (orsStatusOverride) {
+            setStatus(orsStatusOverride);
+          } else if (avoidTollEnabled && cdSec > 0) {
+            setStatus('ORS休止 ' + cdSec + 's');
           }
-          if (orsKeyStatusEl) {
-            orsKeyStatusEl.style.display = avoidTollEnabled ? 'inline-block' : 'none';
-            if (orsStatusOverride) {
-              orsKeyStatusEl.textContent = orsStatusOverride;
-            } else if (cdSec > 0) {
-              orsKeyStatusEl.textContent = 'ORS休止 ' + cdSec + 's';
-            } else {
-              orsKeyStatusEl.textContent = hasKey ? 'キー保存済み' : 'キー未設定';
-            }
+
+          if (forceOpen) {
+            setOrsMapModalOpen(true, hasKey ? loadOrsKey() : '');
+          } else if (!avoidTollEnabled || hasKey) {
+            setOrsMapModalOpen(false);
           }
-          if (orsKeyPanelEl) {
-            if (!avoidTollEnabled) {
-              orsKeyPanelEl.className = '';
-            } else if (forceOpen || !hasKey) {
-              orsKeyPanelEl.className = 'open';
-              if (orsKeyInputEl) {
-                orsKeyInputEl.value = hasKey ? loadOrsKey() : '';
-                try { orsKeyInputEl.focus(); } catch (e) {}
-              }
-            } else {
-              orsKeyPanelEl.className = '';
-            }
+        }
+
+        function triggerAvoidTollRouteDisplay() {
+          closeRoutePopup();
+          closeSearchPopup();
+          hideSearchCandidates();
+          if (currentPos && destPos) {
+            navActive = true;
+            followMode = !rainEnabled;
+            mapMovedByUser = false;
+            fetchRouteChoices(true, !routeLatLngs.length);
+          } else {
+            setGuideText('目的地を設定すると下道優先ルートを表示します', false);
           }
         }
 
@@ -1276,6 +1275,7 @@
           for (var i = 0; i < routeChoiceBtns.length; i++) {
             var b = routeChoiceBtns[i];
             var m = b.getAttribute('data-mode');
+            if (!m) continue;
             b.className = 'route-choice-btn' + (m === selectedRouteMode ? ' active' : '');
           }
           syncOrsUi(false);
@@ -3441,6 +3441,7 @@
           lastFixTimeMs = 0;
           closeSearchPopup();
           closeRoutePopup();
+          setOrsMapModalOpen(false);
           hideSearchCandidates();
           clearSearchPreviewMarker();
           navActive = false;
@@ -3490,34 +3491,47 @@
 
         avoidTollBtn.addEventListener('click', function () {
           unlockAudio();
+          var key = loadOrsKey();
+
+          if (!key) {
+            avoidTollEnabled = true;
+            saveAvoidTollPref(true);
+            orsStatusOverride = 'APIキー未登録';
+            syncOrsUi(true);
+            closeRoutePopup();
+            return;
+          }
+
           avoidTollEnabled = !avoidTollEnabled;
           orsStatusOverride = '';
           saveAvoidTollPref(avoidTollEnabled);
           syncOrsUi(false);
-          if (navActive && currentPos && destPos) {
-            fetchRouteChoices(true, true);
-          }
-        });
 
-        orsKeyToggleBtn.addEventListener('click', function () {
-          if (!orsKeyPanelEl) return;
-          var willOpen = orsKeyPanelEl.className !== 'open';
-          if (willOpen) {
-            syncOrsUi(true);
+          if (avoidTollEnabled) {
+            triggerAvoidTollRouteDisplay();
           } else {
-            orsKeyPanelEl.className = '';
+            activeRouteEngineLabel = 'OSRM';
+            closeRoutePopup();
+            if (currentPos && destPos) {
+              fetchRouteChoices(true, true);
+            }
           }
         });
 
         orsKeySaveBtn.addEventListener('click', function () {
-          saveOrsKey(orsKeyInputEl ? orsKeyInputEl.value : '');
+          var trimmed = trimText(orsKeyInputEl ? orsKeyInputEl.value : '');
+          if (!trimmed) {
+            setStatus('APIキーを入力してください');
+            return;
+          }
+          saveOrsKey(trimmed);
+          avoidTollEnabled = true;
+          saveAvoidTollPref(true);
           orsCooldownUntilMs = 0;
           orsFailStreak = 0;
           orsStatusOverride = '';
           syncOrsUi(false);
-          if (navActive && currentPos && destPos && avoidTollEnabled) {
-            fetchRouteChoices(true, true);
-          }
+          triggerAvoidTollRouteDisplay();
         });
 
         orsKeyClearBtn.addEventListener('click', function () {
@@ -3529,7 +3543,7 @@
         });
 
         orsKeyCloseBtn.addEventListener('click', function () {
-          if (orsKeyPanelEl) orsKeyPanelEl.className = '';
+          setOrsMapModalOpen(false);
         });
 
         routeBtn.addEventListener('click', function () {
@@ -3543,6 +3557,8 @@
         routeCloseBtn.addEventListener('click', closeRoutePopup);
 
         for (var i = 0; i < routeChoiceBtns.length; i++) {
+          var modeAttr = routeChoiceBtns[i].getAttribute('data-mode');
+          if (!modeAttr) continue;
           routeChoiceBtns[i].addEventListener('click', function () {
             var mode = this.getAttribute('data-mode') || 'straight';
             unlockAudio();
@@ -3719,3 +3735,4 @@
   </script>
 </body>
 </html>
+```[cite: 1]
