@@ -1682,8 +1682,10 @@
           updateCarMarker(currentPos, currentHeadingDeg, false);
           updateBearingLine();
           scheduleCenterDashUpdate();
-          if (followMode && !mapMovedByUser && !autoZoomActive && !rainEnabled) {
-            map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
+          // 【改良①】拡大表示中（autoZoomActive）も現在ズームを維持しつつ自車中心に追従
+          if (followMode && !mapMovedByUser && !rainEnabled) {
+            var nextZoom = autoZoomActive ? map.getZoom() : (map.getZoom() < 15 ? 16 : map.getZoom());
+            map.setView(currentPos, nextZoom, { animate: false });
           }
 
           var sec = Math.round((now - deadReckonStartedMs) / 1000);
@@ -2885,14 +2887,29 @@
           updateTurnAutoZoom(nearestDist, step);
         }
 
+        // 【改良②】Wake Lock の二重取得防止と release 時のクリア
         function requestWakeLock() {
+          if (wakeLockObj && !wakeLockObj.released) return;
           if ('wakeLock' in navigator && navigator.wakeLock && navigator.wakeLock.request) {
             try {
               var p = navigator.wakeLock.request('screen');
-              if (p && p.then) p.then(function (lock) { wakeLockObj = lock; }, function () {});
+              if (p && p.then) {
+                p.then(function (lock) {
+                  wakeLockObj = lock;
+                  if (lock && lock.addEventListener) {
+                    lock.addEventListener('release', function () { wakeLockObj = null; });
+                  }
+                }, function () {});
+              }
             } catch (e) {}
           }
         }
+
+        document.addEventListener('visibilitychange', function () {
+          if (document.visibilityState === 'visible' && (watchId !== null || navActive)) {
+            requestWakeLock();
+          }
+        });
 
         function onPosition(pos) {
           var c = pos.coords;
@@ -2917,8 +2934,10 @@
           updateBearingLine();
           scheduleCenterDashUpdate();
 
-          if (followMode && !mapMovedByUser && !autoZoomActive && !rainEnabled) {
-            map.setView(currentPos, map.getZoom() < 15 ? 16 : map.getZoom(), { animate: false });
+          // 【改良①】拡大表示中（autoZoomActive）も現在ズームを維持しつつ自車中心に追従
+          if (followMode && !mapMovedByUser && !rainEnabled) {
+            var nextZoom = autoZoomActive ? map.getZoom() : (map.getZoom() < 15 ? 16 : map.getZoom());
+            map.setView(currentPos, nextZoom, { animate: false });
           }
           var hText = (typeof c.heading === 'number' && !isNaN(c.heading)) ? ' ' + bearingToText(c.heading) : '';
           gpsAccuracyText = '精度±' + acc + 'm' + hText;
