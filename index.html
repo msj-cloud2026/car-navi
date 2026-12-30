@@ -1822,6 +1822,27 @@
       }
      var activeUtterances = [];
 
+      var activeUtterances = [];
+      var speechUnlocked = false;
+
+      function playBeepFallback() {
+        var Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return;
+        try {
+          if (!audioCtx) audioCtx = new Ctx();
+          if (audioCtx.state === 'suspended' && audioCtx.resume) audioCtx.resume();
+          var osc = audioCtx.createOscillator();
+          var gain = audioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.value = 880;
+          gain.gain.value = 0.08;
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start();
+          osc.stop(audioCtx.currentTime + 0.12);
+        } catch (e) {}
+      }
+
       function unlockAudio() {
         var Ctx = window.AudioContext || window.webkitAudioContext;
         if (Ctx && !audioCtx) { try { audioCtx = new Ctx(); } catch (e) {} }
@@ -1832,6 +1853,18 @@
           try {
             if (window.speechSynthesis.getVoices) window.speechSynthesis.getVoices();
             if (window.speechSynthesis.resume) window.speechSynthesis.resume();
+            if (!speechUnlocked) {
+              var warmup = new SpeechSynthesisUtterance(' ');
+              warmup.lang = 'ja-JP';
+              warmup.volume = 0.01;
+              activeUtterances.push(warmup);
+              warmup.onend = warmup.onerror = function () {
+                var idx = activeUtterances.indexOf(warmup);
+                if (idx !== -1) activeUtterances.splice(idx, 1);
+              };
+              window.speechSynthesis.speak(warmup);
+              speechUnlocked = true;
+            }
           } catch (e) {}
         }
       }
@@ -1841,6 +1874,7 @@
         var now = new Date().getTime();
         if (now - lastSpeakTime < 1500) return;
         lastSpeakTime = now;
+        var usedSpeech = false;
         if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
           try {
             if (window.speechSynthesis.resume) window.speechSynthesis.resume();
@@ -1854,8 +1888,12 @@
               if (idx !== -1) activeUtterances.splice(idx, 1);
             };
             window.speechSynthesis.speak(u);
-          } catch (e) {}
+            usedSpeech = true;
+          } catch (e) {
+            usedSpeech = false;
+          }
         }
+        if (!usedSpeech) playBeepFallback();
       }
 
       /* === [SEC-09] GPS & EVENTS === */
