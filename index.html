@@ -1825,17 +1825,39 @@
         if (Ctx && !audioCtx) { try { audioCtx = new Ctx(); } catch (e) {} }
         if (audioCtx && audioCtx.state === 'suspended' && audioCtx.resume) { try { audioCtx.resume(); } catch (e) {} }
       }
+     var activeUtterances = [];
+
+      function unlockAudio() {
+        var Ctx = window.AudioContext || window.webkitAudioContext;
+        if (Ctx && !audioCtx) { try { audioCtx = new Ctx(); } catch (e) {} }
+        if (audioCtx && audioCtx.state === 'suspended' && audioCtx.resume) {
+          try { audioCtx.resume(); } catch (e) {}
+        }
+        if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
+          try {
+            if (window.speechSynthesis.getVoices) window.speechSynthesis.getVoices();
+            if (window.speechSynthesis.resume) window.speechSynthesis.resume();
+          } catch (e) {}
+        }
+      }
+
       function speak(text) {
-        if (!voiceEnabled) return;
+        if (!voiceEnabled || !text) return;
         var now = new Date().getTime();
         if (now - lastSpeakTime < 1500) return;
         lastSpeakTime = now;
         if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
           try {
-            if (window.speechSynthesis.cancel) window.speechSynthesis.cancel();
+            if (window.speechSynthesis.resume) window.speechSynthesis.resume();
             var u = new SpeechSynthesisUtterance(text);
             u.lang = 'ja-JP';
             u.rate = 1.0;
+            u.volume = 1.0;
+            activeUtterances.push(u);
+            u.onend = u.onerror = function () {
+              var idx = activeUtterances.indexOf(u);
+              if (idx !== -1) activeUtterances.splice(idx, 1);
+            };
             window.speechSynthesis.speak(u);
           } catch (e) {}
         }
