@@ -1820,11 +1820,6 @@
           if (map.getZoom() !== targetZoom) { map.setView(currentPos, targetZoom, { animate: false }); }
         } else if (autoZoomActive && nearestDist > TURN_PASSED_METERS) { restoreZoomIfNeeded(); }
       }
-      function unlockAudio() {
-        var Ctx = window.AudioContext || window.webkitAudioContext;
-        if (Ctx && !audioCtx) { try { audioCtx = new Ctx(); } catch (e) {} }
-        if (audioCtx && audioCtx.state === 'suspended' && audioCtx.resume) { try { audioCtx.resume(); } catch (e) {} }
-      }
      var activeUtterances = [];
 
       function unlockAudio() {
